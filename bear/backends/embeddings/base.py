@@ -59,6 +59,9 @@ class MetadataFilter:
     recent: float = 0.0
     """An item reinforced within this of ``now`` does not fade."""
 
+    protected_tags: list[str] = field(default_factory=list)
+    """Mandatory tags exempt from salience filtering, but never from selection."""
+
 
 class EmbeddingBackendBase(ABC):
     """Abstract base for vector index backends."""

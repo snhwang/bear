@@ -19,7 +19,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 
 from bear.corpus import Corpus
-from bear.evolution import BreedingConfig, express
+from bear.genetics.breeding import BreedingConfig
+from bear.genetics.expression import express
 from bear.models import (
     CrossoverMethod,
     Dominance,

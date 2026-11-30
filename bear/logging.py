@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Callable
+from threading import RLock
 
 from bear.models import ScoredInstruction
 
@@ -20,6 +21,31 @@ class RetrievalEvent:
 
 
 _log_handler: Callable[[RetrievalEvent], None] | None = None
+
+
+class EventSubscriptions:
+    """Observers owned by one retriever, with independently removable handles."""
+
+    def __init__(self) -> None:
+        self._handlers: dict[object, Callable[[RetrievalEvent], None]] = {}
+        self._lock = RLock()
+
+    def subscribe(self, handler: Callable[[RetrievalEvent], None]) -> Callable[[], None]:
+        token = object()
+        with self._lock:
+            self._handlers[token] = handler
+
+        def unsubscribe() -> None:
+            with self._lock:
+                self._handlers.pop(token, None)
+
+        return unsubscribe
+
+    def emit(self, event: RetrievalEvent) -> None:
+        with self._lock:
+            handlers = list(self._handlers.values())
+        for handler in handlers:
+            handler(event)
 
 
 def set_log_handler(handler: Callable[[RetrievalEvent], None] | None) -> None:

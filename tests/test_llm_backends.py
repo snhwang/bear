@@ -427,6 +427,16 @@ def test_config_reads_cloud_fallback_flag(monkeypatch):
     assert Config.from_env().llm_allow_cloud_fallback is False
 
 
+def test_bad_unrelated_config_cannot_lift_environment_cloud_refusal(no_local_llm, monkeypatch):
+    from bear.llm import LLM
+
+    monkeypatch.setenv("BEAR_EMBEDDING_DIM", "not-a-number")
+    monkeypatch.setenv("BEAR_LLM_ALLOW_CLOUD_FALLBACK", "0")
+    with pytest.raises(RuntimeError, match="cloud fallback is off"):
+        LLM.auto()
+    assert no_local_llm == []
+
+
 # ---------------------------------------------------------------------------
 # Structured output: applied where a backend can, refused where it cannot
 # ---------------------------------------------------------------------------

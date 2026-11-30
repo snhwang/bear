@@ -186,7 +186,7 @@ concurrent LLM calls inside one turn the two orders can differ.
 | `corpus_size` | int | Instructions in the index |
 | `embedder` | str | `"Embedder"` for the built-in one, else the class name of an injected embedder |
 | `embedder_mode` | str or null | How the built-in embedder produced vectors (`sentence_transformers`, `mlx`, `openai` or `hash`), or null if it was never loaded (BM25 and ITR) or is not the built-in one |
-| `config` | object | The retriever's embedding and scoring settings: `embedding_backend`, `embedding_model`, `embedding_dim`, `embedding_query_prefix`, `embedding_passage_prefix`, `default_top_k`, `default_threshold`, `priority_weight`, `mandatory_tags`, `restore_below_threshold`, `retrieval_pool`, `restore_pool_by_k`, `restore_unchecked_requires`, `restore_ranked_resolution`, `restore_ungated_pool`, `restore_removed_acting`, `restore_flat_backfill`, `restore_dropped_rows`, `restore_tie_order`. A record without `restore_below_threshold` was made before it existed and replays with it on, and the same holds for the other eight switches. For the built-in embedder the model, dimension and prefixes are read from the embedder itself, since an injected or shared embedder can differ from the retriever's config. |
+| `config` | object | The retriever's embedding and scoring settings: `compatibility_profile`, `embedding_backend`, `embedding_model`, `embedding_dim`, `embedding_query_prefix`, `embedding_passage_prefix`, `default_top_k`, `default_threshold`, `priority_weight`, `mandatory_tags`, `restore_below_threshold`, `retrieval_pool`, `restore_pool_by_k`, `restore_unchecked_requires`, `restore_ranked_resolution`, `restore_ungated_pool`, `restore_removed_acting`, `restore_flat_backfill`, `restore_dropped_rows`, `restore_tie_order`. A record without `restore_below_threshold` was made before it existed and replays with it on, and the same holds for the other eight switches. For the built-in embedder the model, dimension and prefixes are read from the embedder itself, since an injected or shared embedder can differ from the retriever's config. |
 | `query` | str | The query argument as passed |
 | `effective_query` | str | The query actually searched (`context.refined_query` wins if set) |
 | `context` | object | The full `Context` as passed |
@@ -217,6 +217,8 @@ is null otherwise.
 |---|---|
 | `gate` | Its `required_tags` are not all in the context tags. Mandatory instructions that fail the gate are listed too. |
 | `threshold` | Similarity below the threshold and no scope match |
+| `select` | Missing tags demanded by the query's explicit selection |
+| `salience` | An ordinary item's effective salience is below the query floor. A backend prefilter may remove it before a candidate is returned, in which case no per-candidate exclusion is available. |
 | `superseded` | Removed by `by`'s `supersedes` |
 | `conflict` | Lost a `conflicts_with` pair to `by` |
 | `top_k` | Admissible, but cut by the top-k limit |
@@ -346,12 +348,16 @@ query is gone.
 `verify_audit_log(path)` and `python -m bear verify-audit PATH` re-run each
 recorded retrieval:
 
-1. Rebuild a `Corpus` from the corpus record for its `index_version`, in the
-   recorded index order.
+1. Rebuild instructions from the corpus record for its `index_version`. If the
+   retrieval carries `item_version`, reconstruct that exact item set from the
+   delta log, checking its digest, and replace any stale items in the snapshot.
+   An item-only corpus requires no instruction snapshot. A missing or invalid
+   item delta is a `differs` result. Older retrievals without item-version fields
+   continue to use their full snapshots.
 2. Build a `Retriever` from the recorded `config` and build its index. If
    `embedder_mode` is `hash`, use hash embeddings whatever the model name,
    since that is what produced the recorded vectors. Retrievers are cached
-   per (version, config).
+   per (instruction version, item version, config).
 3. Check that the rebuilt index hashes to the recorded `index_version`. If
    not, the snapshot was altered, and the result is `differs`.
 4. Call `retrieve(query, Context(**context), top_k, threshold)` with no open

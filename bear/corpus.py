@@ -51,6 +51,18 @@ class Corpus:
 
     def __init__(self) -> None:
         self._instructions: dict[str, Instruction] = {}
+        self._revision = 0
+
+    @property
+    def revision(self) -> int:
+        """Mutation counter for caches derived from this corpus."""
+        return self._revision
+
+    def _changed(self) -> None:
+        self._revision += 1
+        cache = getattr(self, "_expressed_cache", None)
+        if cache is not None:
+            cache.clear()
 
     @classmethod
     def from_directory(cls, path: str | Path) -> Corpus:
@@ -154,6 +166,7 @@ class Corpus:
         if instruction.id in self._instructions:
             logger.info("Replacing duplicate instruction: %s", instruction.id)
         self._instructions[instruction.id] = instruction
+        self._changed()
 
     def add_many(self, instructions: list[Instruction]) -> None:
         """Add multiple instructions."""
@@ -166,7 +179,10 @@ class Corpus:
 
     def remove(self, instruction_id: str) -> bool:
         """Remove an instruction by ID. Returns True if it existed."""
-        return self._instructions.pop(instruction_id, None) is not None
+        removed = self._instructions.pop(instruction_id, None) is not None
+        if removed:
+            self._changed()
+        return removed
 
     def filter(
         self,

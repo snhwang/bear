@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -31,19 +31,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# In-process dense embeddings (the default BAAI/bge-base-en-v1.5 model).
-# Optional because it brings torch, and BM25 retrieval, remote embedders and
-# the Hermes plugin never load it.
+# Keep the base install independent of model runtimes and hosted providers.
 embeddings = ["sentence-transformers>=2.2"]
-# The Hermes Agent plugin needs nothing beyond the core. Install BEAR with
-# this extra into Hermes's Python environment.
 hermes = []
 faiss = ["faiss-cpu>=1.7"]
 chromadb = ["chromadb>=0.4"]
 pinecone = ["pinecone-client>=3.0"]
 openai = ["openai>=1.0"]
 anthropic = ["anthropic>=0.30"]
-google = ["google-generativeai>=0.5", "google-genai>=1.0"]
+google = ["google-genai>=2.0"]
 ollama = ["ollama>=0.2"]
 itr = ["instruction-tool-retrieval>=0.1.1"]
 web = [
@@ -52,40 +48,31 @@ web = [
     "websockets>=12.0",
     "python-multipart>=0.0.9",
 ]
-all = [
-    "sentence-transformers>=2.2",
-    "faiss-cpu>=1.7",
-    "chromadb>=0.4",
-    "openai>=1.0",
-    "anthropic>=0.30",
-    "google-generativeai>=0.5",
-    "google-genai>=1.0",
-    "ollama>=0.2",
-    "instruction-tool-retrieval>=0.1.1",
-    "fastapi>=0.104.0",
-    "uvicorn[standard]>=0.24.0",
-    "websockets>=12.0",
-    "python-multipart>=0.0.9",
-    "pygame>=2.5",
-    "scipy>=1.10",
-    "matplotlib>=3.5",
-    "tiktoken>=0.4",
-]
+# Reference the package's own extras so shared lists have one authoritative copy.
 eval = [
-    "sentence-transformers>=2.2",
+    "bear[embeddings,faiss,itr]",
     "scipy>=1.10",
     "matplotlib>=3.5",
-    "faiss-cpu>=1.7",
     "tiktoken>=0.4",
-    "instruction-tool-retrieval>=0.1.1",
 ]
-dev = [
+parlor = [
+    "bear[embeddings,web,chromadb,openai,anthropic,google]",
+    "pypdf>=4.0",
+    "edge-tts>=6.1",
+    "aiohttp>=3.9",
+]
+pet-sim = ["bear[embeddings,web,openai]"]
+ecosystem = ["bear[embeddings,web,openai]"]
+demos = ["bear[parlor,pet-sim,ecosystem]"]
+test = [
+    "bear[embeddings,chromadb]",
     "pytest>=7.0",
     "pytest-asyncio>=0.21",
-    "sentence-transformers>=2.2",
-    "scipy>=1.10",
-    "matplotlib>=3.5",
+    "pytest-cov>=4.0",
 ]
+dev = ["bear[test]", "ruff>=0.9", "build>=1.2", "uv>=0.9"]
+notebooks = ["ipykernel>=6.0"]
+all = ["bear[embeddings,faiss,chromadb,openai,anthropic,google,ollama,itr,web,eval,demos,notebooks]"]
 
 # Hermes Agent discovers this plugin here. It loads it only when its
 # config.yaml lists `bear` under plugins.enabled.
@@ -101,4 +88,5 @@ include = ["bear*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]

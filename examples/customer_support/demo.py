@@ -12,8 +12,8 @@ persona + escalation protocol, while a product question retrieves sales
 persona + no policy constraints at all.
 
 Setup:
-    pip install bare
-    pip install bare[ollama]  # or [openai], [anthropic]
+    pip install -e .
+    pip install -e ".[ollama]"  # or [openai], [anthropic]
 
 Usage:
     python examples/customer_support/demo.py              # fast (hash embeddings)
@@ -29,7 +29,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from bare import Corpus, Retriever, Composer, Context, LLM
+from bear import Corpus, Retriever, Composer, Context, LLM
 
 INSTRUCTIONS_DIR = Path(__file__).parent / "instructions"
 
@@ -69,7 +69,7 @@ async def main():
     except RuntimeError:
         llm = None
         print("  WARNING: No LLM backend found. Showing retrieval only.")
-        print("  For full demo: pip install bare[ollama]")
+        print('  For full demo: pip install -e ".[ollama]"')
 
     # Each scenario has a different query + context → different instructions
     scenarios = [
@@ -131,7 +131,8 @@ async def main():
 
         if llm is not None:
             print(f"\n  Generating response...")
-            response = await llm.generate(system=guidance, user=query)
+            response = await llm.generate(
+                system=guidance.guidance, user=query, tools=guidance.tools or None)
             print(f"  Agent:")
             for line in response.content.strip().split("\n"):
                 print(f"    {line}")

@@ -2,7 +2,7 @@
 
 The retrieval substrate: instructions, how they match contexts, how they
 compose into guidance, how LLMs consume the result. Self-contained — no
-internal BEAR dependencies.
+agent, genetics or population imports.
 
 This is the layer an outside adopter imports for pure RGC usage. No agent
 abstractions, no genetics, no multi-agent machinery.

@@ -6,6 +6,7 @@ dist/
 build/
 *.egg
 .pytest_cache/
+.ruff_cache/
 .eggs/
 *.npy
 .env

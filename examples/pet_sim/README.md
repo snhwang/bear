@@ -14,8 +14,8 @@ Traditional pet simulations use hardcoded scoring functions for behavior. This B
 ## Quick Start
 
 ```bash
-# From the behavioral-rag root:
-uv pip install -e ".[web]"
+# From the repository root:
+uv pip install -e ".[pet-sim]"
 
 # Run:
 python examples/pet_sim/run.py

@@ -65,6 +65,27 @@ uv pip install -e ".[all]"        # Everything (includes web deps)
 
 > **Note:** [uv](https://docs.astral.sh/uv/) is the recommended package manager. You can also use `pip install -e` if you prefer.
 
+## Focused installation and maintenance
+
+`requirements.txt` installs the core only. Dependency versions and groups live in
+`pyproject.toml`; the requirements files reference those groups.
+
+| Extra | Includes |
+| --- | --- |
+| `test` | pytest, asyncio/coverage tools, semantic embeddings and Chroma test dependencies |
+| `dev` | test dependencies, Ruff, build tooling and uv |
+| `parlor`, `pet-sim`, `ecosystem` | dependencies for one demo |
+| `demos` | all three demos, PDF ingestion and text-to-speech |
+| `eval` | embeddings, FAISS/ITR and scientific evaluation tools |
+| `notebooks` | Jupyter kernel support |
+| `all` | runtime providers, backends, demos, evaluation and notebooks |
+
+For the complete development setup, run `python -m pip install -r requirements-dev.txt`
+from the repository root. See [maintenance and migration](design/maintenance.md)
+for Conda setup, compatibility profiles, package boundaries and local observers.
+[Reproducibility](REPRODUCIBILITY.md) distinguishes runnable checks from archived
+paper scripts that are not included in this checkout.
+
 ## Quick Start
 
 ### 1. Define Instructions in YAML
@@ -107,7 +128,8 @@ llm = LLM.auto()
 async def handle(user_message: str, context: Context) -> str:
     instructions = retriever.retrieve(user_message, context)
     guidance = composer.compose(instructions)
-    response = await llm.generate(system=guidance, user=user_message)
+    response = await llm.generate(
+        system=guidance.guidance, user=user_message, tools=guidance.tools or None)
     return response.content
 ```
 
@@ -584,7 +606,7 @@ from bear import Context
 # Only instructions tagged both "combat" and "stealth" are scored at all.
 results = retriever.retrieve(
     "how should I approach the enemy camp?",
-    Context(role="scout", select_all=["combat", "stealth"]),
+    Context(user_role="scout", select_all=["combat", "stealth"]),
 )
 ```
 
@@ -692,6 +714,9 @@ with a model loaded, then the cloud backends (OpenAI, Anthropic, Gemini) whose
 keys are set. Reaching a cloud backend means prompts go to a provider nobody
 configured, so `auto()` logs a warning naming it. Where data must stay local,
 set `BEAR_LLM_ALLOW_CLOUD_FALLBACK=0` and `auto()` raises instead.
+`LLM.from_config(config)` and `LLM.auto(config=config)` preserve the supplied
+configuration throughout fallback, including `llm_allow_cloud_fallback=False`.
+An explicitly selected cloud provider is still allowed; the flag controls fallback.
 
 ### Thinking and reasoning output
 
@@ -700,7 +725,8 @@ leaves short replies empty. Two options control this:
 
 ```python
 response = await llm.generate(
-    system=guidance,
+    system=guidance.guidance,
+    tools=guidance.tools or None,
     user=message,
     max_tokens=80,
     thinking=False,           # default: ask local servers to disable thinking
@@ -880,8 +906,8 @@ the selection never appears however similar it reads.
 ```python
 from bear import Context
 
-ctx = Context(role="villager", select_all=["water"])      # AND over tags
-ctx = Context(role="villager", select_any=["well", "rain"])  # OR over tags
+ctx = Context(user_role="villager", select_all=["water"])      # AND over tags
+ctx = Context(user_role="villager", select_any=["well", "rain"])  # OR over tags
 ```
 
 The narrowing is enforced by the retriever rather than by the caller, which is
@@ -913,7 +939,10 @@ rather than paying for it per add.
 An item fades. `effective_salience` combines a stored salience with how long
 ago the item was last reinforced, on a half-life, and scoring multiplies by
 it, so an old fact sinks below a fresh one of equal similarity.
-`Context.min_salience` drops faded items before scoring. Neither applies to a
+`Context.min_salience` drops faded items before ranking. All backends enforce
+the same floor and weighting. NumPy can additionally drop faded rows before
+computing similarity; backends without this optimization filter their results
+in the common retrieval layer. Neither applies to a
 mandatory or injected instruction: a hard rule does not fade.
 
 ### Responses are items
@@ -987,6 +1016,10 @@ async with auditor.turn(session_id="s42", user_id="u7", agent_id="coach") as tur
     turn.set_response(resp.content)
 ```
 
+Gemini accepts the same function schemas as the other LLM backends and returns
+proposed calls with names, arguments and ids. The host executes them after its
+gate check; the SDK is never allowed to execute tools automatically.
+
 Each turn is one JSON line. The first time a turn uses a new version of the corpus, the log also stores that corpus in full, so every record can be traced back to the exact instruction text, even after memories or evolution have changed the corpus.
 
 Items are recorded as a delta log instead, under their own `item_version`. A store of a hundred thousand items would otherwise be snapshotted whole every time one was added, which turns an audit into a storage problem. A record states a baseline, an addition, a reinforcement or a removal, and `verify_item_deltas` replays the log and re-digests the result, so a log that cannot be replayed to the version it claims fails rather than passing quietly. The digest is a Merkle tree over buckets of SHA-256 item digests, so a mutation costs under a hundred hashes rather than one pass over the corpus, and the bucket count is part of the version because an open-ended run reshards as it grows.
@@ -1012,7 +1045,7 @@ See the `examples/` directory for complete demos:
 
 ```bash
 uv pip install -e ".[dev]"
-pytest
+python -m pytest
 ```
 
 ## Changelog

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 from bear.audit import _start, current_turn
 from bear.backends.llm.base import (
@@ -11,7 +12,7 @@ from bear.backends.llm.base import (
     LLMBackendBase,
     Message,
 )
-from bear.config import LLMBackend
+from bear.config import Config, LLMBackend
 
 logger = logging.getLogger(__name__)
 
@@ -105,8 +106,6 @@ class LLM:
         Uses the ``llm_backend`` and ``llm_model`` fields from config.
         Falls back to :meth:`auto` if the configured backend isn't available.
         """
-        from bear.config import Config  # avoid circular at module level
-
         try:
             instance = cls(
                 backend=config.llm_backend,
@@ -123,7 +122,7 @@ class LLM:
             "Configured LLM (%s/%s) not available, falling back to auto-detect.",
             config.llm_backend.value, config.llm_model,
         )
-        return cls.auto()
+        return cls.auto(config=config)
 
     @staticmethod
     def _get_ollama_hosts() -> list[str]:
@@ -237,7 +236,7 @@ class LLM:
         return False, [], "", None
 
     @classmethod
-    def auto(cls) -> LLM:
+    def auto(cls, config: "Config | None" = None) -> LLM:
         """Auto-detect the best available LLM backend.
 
         Priority:
@@ -249,12 +248,10 @@ class LLM:
         warning naming the provider. With ``BEAR_LLM_ALLOW_CLOUD_FALLBACK=0``
         (``Config.llm_allow_cloud_fallback``) it raises instead.
         """
-        from bear.config import Config
-
         # 1. If the user explicitly configured a base URL, honour it.
-        config: Config | None = None
         try:
-            config = Config.from_env()
+            if config is None:
+                config = Config.from_env()
             if config.llm_base_url:
                 instance = cls(
                     backend=config.llm_backend,
@@ -275,7 +272,9 @@ class LLM:
         except Exception as e:
             logger.debug("Config-based LLM not available: %s", e)
         configured_model = config.llm_model if config else ""
-        allow_cloud = config.llm_allow_cloud_fallback if config else True
+        allow_cloud = (config.llm_allow_cloud_fallback if config is not None else
+                       os.environ.get("BEAR_LLM_ALLOW_CLOUD_FALLBACK", "true").lower()
+                       in ("true", "1", "yes"))
 
         # 2. Probe local Ollama using only stdlib (no pip packages needed)
         try:
@@ -344,7 +343,7 @@ class LLM:
 
         raise RuntimeError(
             "No LLM backend available. Install one of: "
-            "ollama, openai, anthropic, or google-generativeai. "
+            "ollama, openai, anthropic, or google-genai. "
             "For local operation, install and start Ollama."
         )
 

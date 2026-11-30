@@ -247,6 +247,14 @@ class NumpyBackend(EmbeddingBackendBase):
             faded = fade(salience, reinforced, half, mf.now, mf.recent,
                          importance)
             keep = (~is_item) | (faded >= mf.min_salience)
+            protected = set()
+            for tag in mf.protected_tags:
+                protected.update(self._tag_rows.get(tag, ()))
+            if protected:
+                if rows is None:
+                    keep[list(protected)] = True
+                else:
+                    keep |= np.isin(rows, list(protected))
             kept = np.nonzero(keep)[0] if rows is None else rows[keep]
             narrow({int(r) for r in kept})
         return admitted

@@ -1,0 +1,3 @@
+# Full development, demos, evaluation and provider dependencies.
+# Run from the repository root.
+-e .[all,dev]

@@ -12,6 +12,32 @@ the initial submission of the *Retrieval-Governed Context* paper.
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep explicit cloud-fallback restrictions throughout LLM detection, including
+  when unrelated environment configuration is invalid.
+- Refresh existing index rows in mixed add/update batches, normalize duplicate
+  ids, reset empty indexes, and record baselines for the first incremental items.
+- Send Gemini function declarations and return proposed calls, arguments, ids
+  and usage; disable SDK tool execution and close the async client.
+- Replay retrievals against both instruction and item versions, including
+  item-only corpora, and report missing or invalid item deltas as differences.
+- Apply salience weights and floors on every backend, with mandatory exemptions.
+- Invalidate expressed-phenotype caches when corpus or registry contents change.
+
+### Maintenance
+
+- Split embedding, cache, index mutation, relationship resolution, synthesis,
+  approval, breeding and expression responsibilities into focused modules.
+  Existing public imports remain available.
+- Add named retrieval compatibility profiles and centralize old-log defaults.
+- Load public package exports lazily and scope evolution observers to retrievers.
+- Consolidate dependency declarations into focused extras and refresh `uv.lock`.
+- Correct API examples and document current checks separately from archived
+  research commands whose scripts are absent from this checkout.
+- Repair the customer-support demo's stale package import and composed-output
+  call so its documented entry point runs against BEAR.
+
 ## [0.4.4] — 2026-11-02
 
 ### Added

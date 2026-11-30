@@ -187,7 +187,8 @@ class TestRetrievalIsolation:
     """The invariant the module exists for, asserted through a real retriever."""
 
     @pytest.fixture(scope="class")
-    def retriever(self):
+    @classmethod
+    def retriever(cls):
         corpus = Corpus()
         corpus.add(own(inst("persona-bryn", "Bryn is suspicious of strangers."), "bryn"))
         corpus.add(own(inst("persona-nell", "Nell embellishes every story."), "nell"))

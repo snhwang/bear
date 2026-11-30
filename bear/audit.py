@@ -356,17 +356,15 @@ class Turn:
         results: list[ScoredInstruction], started: tuple[str, float],
     ) -> None:
         from bear.retriever import Embedder
+        from bear.compatibility import RESTORE_FIELDS
 
         embedder = retriever._embedder
         config = retriever._config.model_dump(mode="json", include={
+            "compatibility_profile",
             "embedding_backend", "embedding_model", "embedding_dim",
             "embedding_query_prefix", "embedding_passage_prefix",
             "default_top_k", "default_threshold", "priority_weight",
-            "mandatory_tags", "restore_below_threshold", "retrieval_pool",
-            "restore_pool_by_k", "restore_unchecked_requires",
-            "restore_ranked_resolution", "restore_ungated_pool",
-            "restore_removed_acting", "restore_flat_backfill",
-            "restore_dropped_rows", "restore_tie_order",
+            "mandatory_tags", "retrieval_pool", *RESTORE_FIELDS,
         })
         embedder_mode = None
         if isinstance(embedder, Embedder):
@@ -844,7 +842,7 @@ class ReplayResult:
 def verify_audit_log(path: str | Path) -> list[ReplayResult]:
     """Rebuild each recorded retriever from the log and re-run its retrievals."""
     log = read_audit_log(path)
-    retrievers: dict[tuple[str, str], Any] = {}
+    retrievers: dict[tuple[str, str, str], Any] = {}
     results: list[ReplayResult] = []
     for turn in log.turns:
         for record in turn.get("retrievals", []):
@@ -853,7 +851,7 @@ def verify_audit_log(path: str | Path) -> list[ReplayResult]:
 
 
 def _replay(turn: dict, record: dict, log: AuditLog,
-            retrievers: dict[tuple[str, str], Any]) -> ReplayResult:
+            retrievers: dict[tuple[str, str, str], Any]) -> ReplayResult:
     from bear.config import Config
     from bear.corpus import Corpus
     from bear.models import Context, Instruction
@@ -870,40 +868,41 @@ def _replay(turn: dict, record: dict, log: AuditLog,
     if record["embedder"] != "Embedder":
         result.reason = f"custom embedder {record['embedder']!r} cannot be rebuilt"
         return result
-    if version not in log.corpora:
+    item_version = record.get("item_version", "")
+    if (version or "item_version" not in record) and version not in log.corpora:
         result.reason = f"no corpus snapshot for index version {version}"
         return result
 
-    config = dict(record["config"])
-    # A record made before restore_below_threshold existed was retrieved
-    # with the backfill putting back what the threshold set aside, so it
-    # replays that way.
-    config.setdefault("restore_below_threshold", True)
-    # Likewise a record made before the pool stopped growing with top_k,
-    # before dependencies were checked for conflicts, before resolution had a
-    # canonical order, before the ungated pool held only gate-passing
-    # instructions, before removed instructions stopped acting, before the
-    # backfill scored what the search did not return as similarity 0, before
-    # BM25 returned every row, or before ties had a fixed order, replays the
-    # old way.
-    config.setdefault("restore_pool_by_k", True)
-    config.setdefault("restore_unchecked_requires", True)
-    config.setdefault("restore_ranked_resolution", True)
-    config.setdefault("restore_ungated_pool", True)
-    config.setdefault("restore_removed_acting", True)
-    config.setdefault("restore_flat_backfill", True)
-    config.setdefault("restore_dropped_rows", True)
-    config.setdefault("restore_tie_order", True)
+    from bear.compatibility import replay_config
+
+    try:
+        config = replay_config(record["config"])
+    except (ValueError, TypeError) as exc:
+        result.status = "differs"
+        result.reason = f"invalid recorded configuration: {exc}"
+        return result
     if record.get("embedder_mode") == "hash":
         # The recording ran on hash embeddings (explicitly or by fallback).
         config["embedding_model"] = "hash"
-    key = (version, json.dumps(config, sort_keys=True))
+    key = (version, item_version, json.dumps(config, sort_keys=True))
     retriever = retrievers.get(key)
     if retriever is None:
         try:
             corpus = Corpus()
-            for d in log.corpora[version]:
-                corpus.add(Instruction.model_validate(d))
+            snapshot = log.corpora.get(version, [])
+            for d in snapshot:
+                # Old records without item versioning use the full snapshot.
+                if "item_version" not in record or d["type"] != "item":
+                    corpus.add(Instruction.model_validate(d))
+            if item_version:
+                from bear.item_digest import replay_items
+                try:
+                    items = replay_items(log.item_deltas, item_version)
+                except Exception as exc:
+                    result.status = "differs"
+                    result.reason = f"could not rebuild items: {exc}"
+                    return result
+                corpus.add_many(items)
             retriever = Retriever(corpus, config=Config(**config),
                                   label=record.get("label", ""))
             retriever.build_index()
@@ -1168,6 +1167,8 @@ def verify_narrowings(path_or_log: "str | Path | AuditLog") -> list[NarrowingRep
                 tool_version = rec.get("index_version", "")
                 if (rec.get("backend") == "bm25" and not rec.get("redacted")
                         and tool_version in log.corpora):
+                    from bear.compatibility import replay_config
+                    restored = replay_config({"restore_below_threshold": False, **s})
                     # A record without one of these switches was ranked
                     # before that fix, so it replays the old way. Before the
                     # backfill fix, a tool BM25 dropped was not scored as
@@ -1179,14 +1180,9 @@ def verify_narrowings(path_or_log: "str | Path | AuditLog") -> list[NarrowingRep
                         config=Config(embedding_backend=EmbeddingBackend.BM25,
                                       mandatory_tags=list(s.get("mandatory_tags") or []),
                                       priority_weight=float(s.get("priority_weight", 0.3)),
-                                      restore_flat_backfill=bool(
-                                          s.get("restore_flat_backfill", True)),
-                                      restore_dropped_rows=bool(
-                                          s.get("restore_dropped_rows", True)),
-                                      restore_tie_order=bool(
-                                          s.get("restore_tie_order", True)),
-                                      restore_below_threshold=bool(
-                                          s.get("restore_below_threshold", False))))
+                                      **{key: bool(restored[key]) for key in (
+                                          "restore_flat_backfill", "restore_dropped_rows",
+                                          "restore_tie_order", "restore_below_threshold")}))
                     retriever.build_index()
                     ranking = rank_tools(retriever, rec.get("query", ""), context, names)
                     full = True

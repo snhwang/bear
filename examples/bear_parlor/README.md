@@ -20,19 +20,19 @@ New panels and characters are added entirely in YAML — no code changes require
 From the repository root:
 
 ```bash
-uv pip install -e ".[all]"
+uv pip install -e ".[parlor]"
 ```
 
 Or install from the parlor's own requirements:
 
 ```bash
-cd examples/bear_parlor
-uv pip install -r requirements.txt
+uv pip install -r examples/bear_parlor/requirements.txt
 ```
 
 ### 2. Configure your LLM backend
 
-Copy `.env.example` to `.env` and set the API key for your preferred backend:
+Create a `.env` file in the repository root and set your preferred provider key
+or local server URL:
 
 ```bash
 cp .env.example .env

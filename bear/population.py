@@ -44,7 +44,7 @@ import yaml
 
 from bear.config import Config
 from bear.corpus import Corpus
-from bear.evolution import BreedingConfig, BreedResult, breed
+from bear.genetics.breeding import BreedingConfig, BreedResult, breed
 from bear.llm import LLM
 from bear.retriever import Embedder
 from bear.twin import TwinBuilder
