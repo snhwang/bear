@@ -503,8 +503,11 @@ makes decisions.
   Those releases fixed how a search pools, orders and
   resolves its candidates. In this simulation the two differ only where a search
   has no gate, as the breed probe of physiology has. With the ALife founder file,
-  fixed physiology's breed strength is 0.556 with 0.3 and 0.497 with current, and
-  the chance to breed on meeting scales with it. Live and headless runners, and
+  fixed physiology's breed strength is 0.556 with 0.3 and 0.497 with current.
+  The chance to breed on meeting scales with it only when breeding is autonomous
+  (`--bear-disabled`, or `--headless` without blend recombination). With the
+  BEAR brain on, a gene's breed marker starts each mating, so only the logged
+  `physiology_values` differ. Live and headless runners, and
   `analysis/crosses.py`, which also takes `--template-defaults` and
   `--names-in-match`.
 - **`--shadow on`**: every creature carries a neutral shadow genome, inherited
