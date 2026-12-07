@@ -1080,7 +1080,7 @@ See the `examples/` directory for complete demos:
 - **`bear_parlor/`** — Multi-character chat room where AI characters with distinct personalities converse with each other and the user; affinities and memories evolve across the session
 - **`pet_sim/`** — Pet simulation demo illustrating scope-gated behavioral retrieval, action markers, and governance; used as the primary evaluation corpus in the BEAR paper
 - **`customer_support/`** — Context-aware support agent that adapts behavior to complaint vs. inquiry contexts
-- **`evolutionary_ecosystem/`** — Evolving ecosystem where LLM-generated gene text is the genotype; BEAR retrieval computes per-entity behavior profiles via scope-aware similarity, so entities with different gene wording behave differently even when flat stats are similar
+- **`evolutionary_ecosystem/`** — Evolving ecosystem where LLM-generated gene text is the genotype; BEAR retrieval computes per-entity behavior profiles via scope-aware similarity, so entities with different gene wording behave differently even when flat stats are similar. It is the simulator of the paper *Genes written in natural language*, and its `SPEC.md` lists the options that reproduce the paper's runs.
 
 ## Development
 

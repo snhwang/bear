@@ -301,6 +301,236 @@ When two alleles tie at the max score and have *different* content, both emit. T
 
 LLM-blending of co-expressed alleles is opt-in via `blend_fn` and **not recommended** for content with action markers (`[!flee]`, `[!mood(happy)]`) — LLM blending often destroys structured content. Default behavior preserves allele text verbatim and lets retrieval pick the better-matching allele per situation.
 
+## Marker Modes
+
+`BEAR_MARKER_MODE` selects how `mutate_gene`, `blend_gene` and
+`spontaneous_gene` treat action markers. See `design/marker-expression.md` in
+the repo root.
+
+| Mode | Behavior |
+|---|---|
+| `conserve` (default) | Free words, fixed markers. The model rewrites the prose with markers stripped, and each distinct marker the parents carried goes back at the clause that fits it best (`bear.marker_code.place_markers`). None is lost, none is gained. Needs `configure_marker_placement(embedder)`, which `server/app.py` calls at startup. |
+| `interpret` | Strip markers, rewrite, then express markers from what the new text means, using `ECOSYSTEM_MARKER_CODE`. |
+| `free` | Unprotected paraphrase. `BEAR_PRESERVE_MARKERS=0` also selects it. |
+
+Interpret mode needs an interpreter, which `server/app.py` builds at startup with
+`build_marker_interpreter`:
+
+- `BEAR_MARKER_INTERPRETER` is `embedding` (the default), `entailment` or `llm`.
+- `BEAR_MARKER_RADIUS` is the cosine radius. The embedding interpreter requires
+  it. Calibrate it with `analysis/calibrate_marker_code.py`.
+- `BEAR_MARKER_THRESHOLD` is the entailment probability, 0.5 by default, and
+  `BEAR_MARKER_NLI_MODEL` names the cross-encoder. `gene_engine` runs offline, so
+  download the model once beforehand.
+- `BEAR_MARKER_SCRAMBLE`, set to an integer seed, shuffles the code. That is the
+  scramble control.
+
+Only gene-borne markers are affected. Most markers here come from the category
+templates in `_CORPUS_TEMPLATES`, which wrap each gene and supply fixed markers
+per situation whatever the gene says. Of the 88 gene bank genes, 29 carry their
+own markers, including every `predator_defense` gene (flee, rally, challenge)
+and every `mating` gene.
+
+## Genes that decide behavior
+
+**Gene markers first.** When a decision is made from a retrieved gene,
+`brain.decision_text` uses the gene's own text if it carries a behavioral marker,
+and its situation template only if it does not. Mood, effect and thought markers
+do not count as behavior. So a rally gene rallies and a flee gene flees, wherever
+the predator is. The templates' markers are a default for marker-free genes.
+
+**Shelter from weather.** When the weather is not mild, the context carries
+`weather`, `harsh` and the weather's name, and a `weather` trigger fires (below
+`predator`, above `breed`) until the creature is sheltered. Weather damage is
+multiplied by `shelter_factor` (0.3) within `SHELTER_RADIUS` of a tree, and by
+`huddle_factor` (0.6) in the cold within `HUDDLE_RADIUS` of another creature.
+The climate templates carry no behavioral markers, so a marker-free climate gene
+endures on its climate-resistance stat.
+
+**Hiding.** Rocks are boulders, big enough to hide behind. `[!hide]` sends a
+creature to the far side of the nearest boulder from the predator, and the tick
+loop keeps it there while the predator moves. A hidden creature (see
+`sim.is_hidden`) cannot be targeted. With no prey in sight the predator walks to
+where it last saw its target, and leaves after `predator_give_up` seconds.
+
+**Sneak and sprint.** A sneaking creature counts as `sneak_detection` (2.0) times
+farther away when the predator picks a target. Sprinting multiplies energy drain
+by `sprint_cost` (2.0).
+
+**Regular checks.** A creature runs
+four checks: danger (the predator within 8), weather (harsh and unsheltered),
+hunger (energy below 50) and breeding (ready, with a ready partner close). Each
+that fires has an urgency, and the most urgent decides, ties going in that
+order. With none firing, the general check decides. The checks run on the core
+module `bear.checks` (`brain.CREATURE_CHECKS`, `design/checks.md`). A decision
+retrieves only among the templates that answer its check, and resolves them down
+the ranking (`brain.resolve`). A check whose answers cannot be carried out, such
+as an approach to food with none in the world or a hide with no boulder, gives
+way to the next check, and finally to the general one.
+
+**Condition markers.** A gene says
+which checks it answers with `[!on(danger)]`, `[!on(weather)]`, `[!on(hunger)]`
+or `[!on(breeding)]`, and a gene with none answers the general check. A
+condition is part of the allele's text, so it is inherited, conserved,
+reinterpreted or lost as the marker mode allows. It is not an action. Founders
+get their locus's condition as a sentence (`gene_engine.FOUNDER_CONDITIONS`):
+danger for predator defense and stealth, weather for climate survival, hunger for
+foraging and breeding for mating. The other loci start unregulated. The thresholds and urgencies are
+`sim_params` entries. Rabies stays outside the checks. Trait strengths
+(`bear_strength`) and behavior profiles still see the whole genome. A bred
+child's persona answers no check.
+
+**Tuning.** `weather_damage`, `shelter_factor`, `huddle_factor`,
+`predator_give_up`, `sneak_detection` and `sprint_cost` are `World.sim_params`
+entries, and a run's metadata records every sim param.
+
+## Founder alleles
+
+`BEAR_FOUNDER_ALLELES` names a reviewed file, written by
+`analysis/interpret_founders.py`, that maps each founder allele to the text
+founders use. It makes founders consistent with the marker table. Every marker
+mode builds founders from it, so all arms start from the same alleles. A
+replacement carrying a marker outside the table is refused at load.
+
+## Run log
+
+The metadata records the ploidy, the mutation rate, the marker mode, the founder
+file (path and SHA-256), the marker table (signatures and SHA-256) and the sim
+params. Death records and the `final.survivors` list share one format:
+
+- `offspring`, the births the creature actually parented, and `children`, its
+  matings. Once the population is at its cap most matings produce no child, so
+  `children` runs about 4.5 times `offspring` and is a poor fitness measure.
+- time hidden, time sheltered, weather damage taken and predator attacks
+  received
+- `genotype`: every allele at every locus, with its label (`a`, `b`, or none for
+  a haploid gene), id, text, conditions, dominance score and origin. The logged `genes` show
+  only the expressed allele.
+- `assay`: the common-garden assay (below)
+
+Each birth record also carries `child_genotype`. An allele's origin is
+`{"op", "parent", "from"}`, with `op` one of `inherited`, `mutated`,
+`spontaneous` or `blended`, and `from` the id of the allele it was rewritten
+from. A founder allele has no origin. `mutation_log` lists every mutation with
+its locus, operator, marker mode, the allele ids before and after, and the
+markers before and after. That is the mutation spectrum, measured in the run.
+Each action-log entry names the `locus` and `allele` (id) that decided, when a
+gene's markers did, and `decided_by`, the check whose gene decided. That differs
+from `trigger` when the most urgent check could not act. Under `checks` it lists
+every check asked, with its urgency, whether it decided, the locus, allele and
+markers of its answer, and how many answers it refused, including checks that
+lost or gave way.
+
+With `--shadow on`, death and survivor records also carry `shadow_genotype`,
+birth records `child_shadow_genotype`, and each `mutation_log` entry says which
+`genome` it hit (`real` or `shadow`).
+
+In conserve mode each mutation's entry also carries `placements`: for every
+marker, its `fit` to the clause it was placed in, and that fit's `meaning` and
+`source` parts. A meaning score below the embedding interpreter's calibrated
+radius (0.60 for bge-base) marks an allele whose words no longer mean its marker.
+
+With `--chunk-size`, every chunk file carries the run's metadata and the
+mutations made during that chunk.
+
+`--mutation-rate` sets the per-locus probability of mutation at each birth
+(default 0.15, and 0 turns mutation off).
+
+## Population ceiling, speech and the language model
+
+- **`--max-population`** (default 50) is a ceiling, not a cap that throws births
+  away. `sim.density_factor` makes a ready pair mate with probability 1.0 up to
+  60% of the ceiling, falling to 0.15 just below it and 0 at it, on every path
+  to mating. Births already queued when the world fills are counted in
+  `final.discarded_births`. Food and weather are meant to hold the population
+  below the ceiling.
+- **`--speech off`** stops the language model writing social replies. Greetings
+  and chats then take the same gene-marker path as every other decision. Speech
+  carries nothing that affects fitness, so experiment runs can leave it off.
+- **`--no-llm`** creates no language model at all: speech off and curated
+  founder names. It is refused when mutation, blending or the LLM interpreter
+  would need a model. With mutation off, a run then needs only the embedding
+  model.
+
+- **`--api-key-env NAME`** sends the key held in the variable `NAME` to the
+  `--base-url` server.
+  Without it the OpenAI backend sends `OPENAI_API_KEY`, which is OpenAI's own
+  key. A named variable that is unset, or one given without `--base-url`, is
+  refused. The metadata records the variable's name and the server's URL, never
+  the key. `run.py` reads the repository root's `.env`.
+- **`--model` needs `--base-url`**, except for Claude and Ollama Cloud (`-cloud`)
+  models. Without a server, a named model would go to LM Studio if running, or
+  else to OpenAI's API, so the run is refused. For Ollama, pass
+  `--base-url http://localhost:11434/v1`.
+
+**Experiment runs use `run.py --ticks N`, not `--headless`.** `--ticks` runs the
+full live simulation (BEAR brain, every logged field) and saves and exits at the
+tick limit. That is how the published selection runs were made. `--headless`
+is an older fast path that writes a reduced log (no death or action log) and
+runs the BEAR brain only for blend recombination, so in a locus run nothing
+makes decisions.
+
+## Controls and assays
+
+- **`BEAR_EXPRESSION`**: `situational` (the default) or `fixed`. Under `fixed`,
+  every decision retrieves with one neutral query and no situational tags, among
+  all the templates of its check, so a creature gives the same answer to each
+  check everywhere. The language model's social replies still see the
+  situation.
+- **Common-garden assay**: `brain.common_garden_assay` tests a creature in seven
+  fixed situations (predator near, predator far, cold, storm, hungry, ready to
+  breed, idle) and records the behavioral markers of the decision the simulator
+  would make in each, without the language model. A genome does not change after
+  birth here, so it is computed once, when the creature's record is written.
+  `brain.assay_decisions` returns the deciding instruction itself. The assay
+  decides as the simulation does, through the checks, in a garden holding a
+  tree, a boulder and food out of sight, so that every action can be carried
+  out. It resets the creature's state, health included, so a creature hurt when
+  its record was written is assayed as a healthy one (since 26 Nov 2026. Before,
+  health was kept, and below half health adds two tags to the situation).
+  `--assay-health keep` restores the old assay, as the ALife runs made it
+  (default `reset`).
+- **`--names-in-match off|on`**: off (the default since 26 Nov 2026) keeps every
+  creature's name out of the text its genes are
+  retrieved by. No gene is tagged with a name and a bred creature has no
+  persona entry. On restores the behavior up to bear 0.5.0 and in the ALife
+  runs, where a gene copy carried the name of every creature it passed through
+  and the names changed 1.4% of predator decisions. Live runner
+  only.
+- **`--retrieval current|0.3`**: current (the default) is the library's own
+  retrieval. 0.3 turns on every `Config.restore_*` switch that bear 0.4.0 to
+  0.4.2 added, which brings back bear 0.3's retrieval, the one the ALife runs used.
+  Those releases fixed how a search pools, orders and
+  resolves its candidates. In this simulation the two differ only where a search
+  has no gate, as the breed probe of physiology has. With the ALife founder file,
+  fixed physiology's breed strength is 0.556 with 0.3 and 0.497 with current, and
+  the chance to breed on meeting scales with it. Live and headless runners, and
+  `analysis/crosses.py`, which also takes `--template-defaults` and
+  `--names-in-match`.
+- **`--shadow on`**: every creature carries a neutral shadow genome, inherited
+  by the same rules as its real genome (`gene_engine.inherit_genome`) from its
+  own random stream, and never expressed. Its allele frequencies move by drift
+  and mutation alone, which makes it the control for selection (H3). Live runner
+  only.
+- **Controlled crosses**: `analysis/crosses.py` crosses a flee allele with a
+  rally allele, Mendel-style, with distinct and with tied dominance scores, and
+  scores parents, F1 and F2 with the assay. It also crosses every flee-only
+  allele with every rally-only allele as tied heterozygotes (H4b). CPU only, no
+  language model. `--physiology genetic|fixed` should match the runs compared
+  with. The harness applies it as the simulator does, so under `fixed` no skill
+  comes from the gait gene (before 26 Nov 2026 it always read skills from the
+  gait gene).
+- **Isolating the markers.**
+  `--physiology fixed` gives every creature the founder mean physiology.
+  `--spontaneous-fraction` sets the share of mutations that write a new allele
+  from nothing. `--template-defaults off` lets only a gene's own markers act.
+  `--founder-draw locus|archetype` says whether founders draw each locus
+  separately (the default) or copy one archetype. Live runner only.
+- **The rewrites' sampling.**
+  `--top-p` and `--top-k` set the sampling of every model call in the gene
+  engine. Unset, the server's defaults apply. The metadata records what was
+  sent as `rewrite_sampling`.
+
 ## Testing Checklist
 
 - [ ] Creatures with different gene profiles move differently when idle (visible behavioral differentiation from fast path alone)

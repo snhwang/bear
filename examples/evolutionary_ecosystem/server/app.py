@@ -55,17 +55,25 @@ from .gene_engine import (
     extract_appearance, extract_skills, extract_stats,
     build_corpus, compute_behavior_profile,
     BreedRequest, BreedResult, breeding_worker,
+    MARKER_MODE, build_marker_interpreter, configure_marker_interpreter, configure_marker_placement,
+    configure_founders_from_env, founder_alleles_source, marker_table_fingerprint,
+    genotype_record, MUTATION_LOG, random_founder_dominances,
+    configure_founder_draw, configure_rewrite_sampling, configure_spontaneous_fraction,
+    configure_names_in_match, founder_physiology, founder_genome,
+    mating_desire, configure_retrieval, retrieval_settings,
 )
 from .sim import (
     Creature, World, WorldItem, FoodItem, Predator,
     WORLD_W, WORLD_H, BREED_COOLDOWN, ENERGY_MAX,
     MAX_AGE_MIN, MAX_AGE_MAX, MAX_POPULATION,
-    PREDATOR_SPAWN_INTERVAL,
-    tick, distance, check_fights,
+    tick, distance, check_fights, creature_record, credit_offspring, population_cap,
     VALID_ANIMATIONS, VALID_MOODS, VALID_EFFECTS,
+    PHYSIOLOGY_PROBES, apply_physiology, configure_physiology, JUVENILE_PERIOD,
+    predator_return_interval, BreedingQueue,
 )
 from .epochs import EPOCHS
-from .brain import CreatureAgent, BrainEngine
+from .brain import CreatureAgent, BrainEngine, configure_template_defaults, configure_assay_health
+from . import brain as _brain_mod, gene_engine as _gene_mod, sim as _sim_mod
 from .stats import PopulationTracker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
@@ -81,11 +89,18 @@ embedder:       Embedder | None    = None
 bear_config:    Config | None      = None
 brain_engine:   BrainEngine | None = None
 pop_tracker:    PopulationTracker  = PopulationTracker()
-breed_q:        asyncio.Queue      = asyncio.Queue()
+breed_q:        BreedingQueue      = BreedingQueue()
 birth_q:        asyncio.Queue      = asyncio.Queue()
 connected:      list[WebSocket]    = []
 args_ns:        argparse.Namespace | None = None
 rng:            random.Random      = random.Random(42)
+# The neutral shadow's own random stream, set when --shadow on. Separate, so the
+# shadow never shifts the real genomes' draws.
+shadow_rng:     random.Random | None = None
+# The founders' own random stream. The world runs while founders are made, so on
+# the shared stream the simulation's draws, and the model's latency in naming
+# each founder, changed which founders a seed gave.
+founder_rng:    random.Random      = random.Random("founders-42")
 
 CLIENT_DIR = _HERE.parent / "client"
 
@@ -107,14 +122,15 @@ async def _make_creature(
     parents: tuple[str, str] | None = None,
     spawn_x: float | None = None,
     spawn_y: float | None = None,
+    genes_b: dict[str, str] | None = None,
 ) -> Creature:
-    """Build a Creature from genes."""
+    """Build a founder Creature from genes. A diploid founder also gets ``genes_b``,
+    its second allele at every locus."""
+    ploidy = world.ploidy if world else "haploid"
+    corpus, genes = founder_genome(name, genes, rng, ploidy=ploidy, genes_b=genes_b)
     appearance = extract_appearance(genes, embedder)
     skills     = extract_skills(genes, embedder)
     stats      = extract_stats(genes, embedder)
-    from server.gene_engine import random_founder_dominances
-    dominances = random_founder_dominances(rng)
-    corpus     = build_corpus(name, genes, dominances=dominances)
     behavior   = compute_behavior_profile(corpus, bear_config, shared_embedder=embedder)
 
     x = spawn_x if spawn_x is not None else rng.uniform(1.0, WORLD_W - 1.0)
@@ -142,32 +158,17 @@ async def _make_creature(
         hp               = 100.0,
         energy           = rng.uniform(70, 100),
     )
+    apply_physiology(c)
+    c.desire = mating_desire(corpus, world.ploidy if world else "haploid")
     c.retriever = _make_retriever(corpus)
     return c
 
 
 def _make_retriever(corpus: Corpus) -> Retriever:
     """Build retriever, applying diploid expression if needed."""
-    from bear.evolution import express as bear_express
-    from bear.models import LocusRegistry, GeneLocus, Dominance
-    from .gene_engine import GENE_CATEGORIES
+    from .gene_engine import expressed_corpus
 
-    use_corpus = corpus
-    if world and world.ploidy.startswith("diploid"):
-        dom_map = {
-            "diploid_dominant":   Dominance.DOMINANT,
-            "diploid_codominant": Dominance.CODOMINANT,
-        }
-        dom = dom_map.get(world.ploidy, Dominance.DOMINANT)
-        registry = LocusRegistry(loci=[
-            GeneLocus(name=cat, position=i, dominance=dom)
-            for i, cat in enumerate(GENE_CATEGORIES)
-        ])
-        expressed = bear_express(corpus, registry, locus_key="gene_category")
-        use_corpus = Corpus()
-        for inst in expressed:
-            use_corpus.add(inst)
-
+    use_corpus = expressed_corpus(corpus, world.ploidy if world else "haploid")
     retriever = Retriever(use_corpus, config=bear_config)
     retriever._embedder = embedder
     retriever.build_index()
@@ -191,12 +192,18 @@ def _unique_name(name: str, existing: set[str], rng: random.Random) -> str:
 
 async def _add_one_creature() -> bool:
     try:
-        genes = await generate_npc_genes(llm, rng)
+        genes = await generate_npc_genes(llm, founder_rng)
+        # A diploid founder draws its second allele at every locus on its own.
+        genes_b = (await generate_npc_genes(llm, founder_rng)
+                   if world.ploidy != "haploid" else None)
         name  = await generate_creature_name(llm, genes, rng)
         existing_names = {c.name for c in world.creatures.values()}
         name  = _unique_name(name, existing_names, rng)
         cid   = world.next_id()
-        creature = await _make_creature(cid, genes, name, embedder, bear_config, rng)
+        creature = await _make_creature(cid, genes, name, embedder, bear_config, founder_rng,
+                                        genes_b=genes_b)
+        if shadow_rng is not None:
+            creature.shadow_corpus, creature.shadow_genes = await _shadow_founder(name)
         world.creatures[cid] = creature
 
         retriever = _make_retriever(creature.corpus)
@@ -212,6 +219,15 @@ async def _add_one_creature() -> bool:
     except Exception as e:
         logger.error("Failed to create creature: %s", e, exc_info=True)
         return False
+
+
+async def _shadow_founder(name: str) -> tuple[Corpus, dict[str, str]]:
+    """A founder's neutral shadow genome: drawn from the founder pool like its real
+    genome, but independently of it, from the shadow's own random stream."""
+    genes = await generate_npc_genes(llm, shadow_rng)
+    genes_b = (await generate_npc_genes(llm, shadow_rng)
+               if world.ploidy != "haploid" else None)
+    return founder_genome(name, genes, shadow_rng, ploidy=world.ploidy, genes_b=genes_b)
 
 
 def _spawn_items(world: World, rng: random.Random) -> None:
@@ -238,22 +254,20 @@ def _spawn_items(world: World, rng: random.Random) -> None:
 
 
 async def _populate(target: int) -> None:
+    # The world waits until every founder exists. It used to start with the first,
+    # so early founders bred while the rest waited for the model to name them, and
+    # how many births came first depended on the model's latency.
     world.paused = True
     logger.info("Generating %d creatures...", target)
 
     added = 0
-    first = True
     for i in range(target):
         ok = await _add_one_creature()
         if ok:
             added += 1
-            if first:
-                world.paused = False
-                first = False
             logger.info("  %d/%d creatures ready", added, target)
 
-    if first:
-        world.paused = False
+    world.paused = False
     logger.info("Population complete (%d/%d creatures)", added, target)
 
 
@@ -327,6 +341,7 @@ def _log_birth(result) -> None:
         "parent_a":       result.parent_a_name,
         "parent_b":       result.parent_b_name,
         "child_genes":    dict(result.genes),
+        "child_genotype": genotype_record(result.corpus),
         "parent_a_genes": dict(getattr(world.creatures.get(result.parent_a_name
                               if hasattr(result, "parent_a_name") else ""), "genes", {})),
         "parent_b_genes": dict(getattr(world.creatures.get(result.parent_b_name
@@ -371,11 +386,55 @@ async def _maybe_finalize_chunk(w) -> None:
     _birth_log.clear()
     _death_log.clear()
     _action_log.clear()
+    MUTATION_LOG.clear()
+    w.predator_log.clear()
     _snapshot_log.clear()
     _epoch_snapshots.clear()
     _chunk_index += 1
     logger.info("Chunk boundary at tick %d — finalised chunk %02d, advancing to %02d",
                 w.tick_count, _chunk_index - 1, _chunk_index)
+
+
+def _run_metadata(w) -> dict:
+    """What produced this run, written into every log file it saves."""
+    meta = {
+        "seed":       getattr(args_ns, "seed", 42),
+        "epoch":      getattr(args_ns, "lock_epoch", None),
+        "n_ticks":    getattr(args_ns, "ticks", w.tick_count),
+        "n_creatures": getattr(args_ns, "creatures", 4),
+        "recombination": getattr(args_ns, "recombination", "locus"),
+        "ploidy":     getattr(args_ns, "ploidy", "haploid"),
+        "mutation_rate": getattr(args_ns, "mutation_rate", 0.15),
+        "marker_mode": MARKER_MODE,
+        "speech": getattr(args_ns, "speech", "on") if not getattr(args_ns, "no_llm", False) else "off",
+        "llm": None if getattr(args_ns, "no_llm", False) else getattr(args_ns, "model", None),
+        "llm_base_url": None if getattr(args_ns, "no_llm", False) else getattr(args_ns, "base_url", None),
+        "api_key_env": getattr(args_ns, "api_key_env", None),   # the variable's name, never the key
+        "founder_alleles": founder_alleles_source(),
+        "marker_table": marker_table_fingerprint(),
+        "shadow": getattr(args_ns, "shadow", "off"),
+        "expression": _brain_mod.EXPRESSION_MODE,
+        "embedding_model": getattr(args_ns, "embedding_model", "BAAI/bge-base-en-v1.5"),
+        "marker_interpreter": ({name: os.environ.get(name) for name in
+                                ("BEAR_MARKER_INTERPRETER", "BEAR_MARKER_RADIUS", "BEAR_MARKER_SCRAMBLE")}
+                               if MARKER_MODE == "interpret" else None),
+        "physiology": "genetic" if _sim_mod.FIXED_PHYSIOLOGY is None else "fixed",
+        "physiology_values": (None if _sim_mod.FIXED_PHYSIOLOGY is None
+                              else _sim_mod.FIXED_PHYSIOLOGY.to_dict()),
+        "spontaneous_fraction": _gene_mod.SPONTANEOUS_FRACTION,
+        "template_defaults": "on" if _brain_mod.TEMPLATE_DEFAULTS else "off",
+        "founder_draw": _gene_mod.FOUNDER_DRAW,
+        "names_in_match": "on" if _gene_mod.NAMES_IN_MATCH else "off",
+        "retrieval": _gene_mod.RETRIEVAL,
+        "assay_health": _brain_mod.ASSAY_HEALTH,
+        # Only what the calls sent. Absent, the server's own defaults applied.
+        "rewrite_sampling": dict(_gene_mod.REWRITE_SAMPLING),
+        "sim_params": dict(w.sim_params),
+    }
+    if getattr(args_ns, "chunk_size", None):
+        meta["chunk_index"] = _chunk_index
+        meta["chunk_size"] = args_ns.chunk_size
+    return meta
 
 
 async def _save_sim_log() -> None:
@@ -385,13 +444,7 @@ async def _save_sim_log() -> None:
     from examples.evolutionary_ecosystem.eval.harness import gene_diversity_mean
     creatures = list(world.creatures.values())
     log = {
-        "metadata": {
-            "seed":       getattr(args_ns, "seed", 42),
-            "epoch":      getattr(args_ns, "lock_epoch", None),
-            "n_ticks":    getattr(args_ns, "ticks", world.tick_count),
-            "n_creatures": getattr(args_ns, "creatures", 4),
-            "recombination": getattr(args_ns, "recombination", "locus"),
-        },
+        "metadata": _run_metadata(world),
         "final": {
             "population":   len(creatures),
             "total_births": world.total_births,
@@ -399,16 +452,19 @@ async def _save_sim_log() -> None:
             "max_generation": max((c.generation for c in creatures), default=0),
             "gene_diversity": gene_diversity_mean(creatures),
             "avg_behavior": _avg_behavior(creatures),
+            # Creatures alive at the end, with their offspring so far. A death-log
+            # analysis that ignores them undercounts the longest-lived.
+            "survivors": [creature_record(world, c, None) for c in creatures],
+            "discarded_births": world.discarded_births,
         },
         "birth_log":      _birth_log,
         "death_log":      _death_log,
         "action_log":     _action_log,
+        "mutation_log":   MUTATION_LOG,
+        "predator_log":   list(world.predator_log),
         "snapshots":      _snapshot_log,
         "epoch_snapshots": _epoch_snapshots,
     }
-    if getattr(args_ns, "chunk_size", None):
-        log["metadata"]["chunk_index"] = _chunk_index
-        log["metadata"]["chunk_size"] = args_ns.chunk_size
     out = getattr(args_ns, "output", None)
     if not out:
         seed = log["metadata"]["seed"]
@@ -421,12 +477,18 @@ async def _save_sim_log() -> None:
 
 
 async def _auto_save(w) -> None:
-    """Periodic auto-save during live sim — survives crashes."""
+    """Periodic auto-save during live sim — survives crashes.
+
+    It also writes each finished chunk of a chunked run, so it carries the
+    mutation log and the run's metadata. The mutation log is cleared at every
+    chunk boundary, and without them a chunk's mutations would be lost.
+    """
     from pathlib import Path
     try:
         from examples.evolutionary_ecosystem.eval.harness import gene_diversity_mean
         creatures = list(w.creatures.values())
         log = {
+            "metadata":     _run_metadata(w),
             "tick":         w.tick_count,
             "epoch":        w.epoch.name,
             "population":   len(creatures),
@@ -437,6 +499,8 @@ async def _auto_save(w) -> None:
             "birth_log":    _birth_log,
             "death_log":    _death_log,
             "action_log":   _action_log,
+            "mutation_log": MUTATION_LOG,
+            "predator_log": list(w.predator_log),
             "snapshots":    _snapshot_log,
             "epoch_snapshots": _epoch_snapshots,
         }
@@ -510,16 +574,21 @@ async def _simulation_loop(tick_rate: int) -> None:
 
 async def _process_births() -> None:
     while not birth_q.empty():
-        if len(world.creatures) >= MAX_POPULATION:
-            logger.warning("Population cap (%d) — discarding pending birth", MAX_POPULATION)
+        if len(world.creatures) >= population_cap(world):
+            # Rare now that the ceiling counts births still to come
+            # (births_pending). Founders still being made can fill the world
+            # under a pending birth. Counted, not hidden.
+            logger.warning("Population ceiling (%d) — discarding pending birth", population_cap(world))
             await _broadcast(json.dumps({
                 "type": "warning",
-                "text": f"Population cap reached ({MAX_POPULATION}) — breeding suspended",
+                "text": f"Population ceiling reached ({population_cap(world)}) — breeding suspended",
             }))
-            # Drain remaining births
             while not birth_q.empty():
-                try: birth_q.get_nowait()
-                except asyncio.QueueEmpty: break
+                try:
+                    birth_q.get_nowait()
+                    world.discarded_births += 1
+                except asyncio.QueueEmpty:
+                    break
             return
         try:
             result: BreedResult = birth_q.get_nowait()
@@ -544,9 +613,16 @@ async def _process_births() -> None:
             max_age          = rng.uniform(MAX_AGE_MIN, MAX_AGE_MAX),
             hp               = 100.0,
             energy           = 80.0,
+            shadow_corpus    = result.shadow_corpus,
+            shadow_genes     = result.shadow_genes or {},
+            # A newborn is a juvenile until its first cooldown runs out.
+            breed_cooldown   = world.sim_params.get("juvenile_period", JUVENILE_PERIOD),
         )
+        apply_physiology(creature)
+        creature.desire = mating_desire(result.corpus, world.ploidy)
         world.creatures[cid] = creature
         world.total_births += 1
+        credit_offspring(world, (result.parent_a_name, result.parent_b_name))
         # Use cached parent genes (captured at breed request time)
         _cached = _pending_parent_genes.pop(cid, None)
         pa_genes = _cached[0] if _cached else {}
@@ -559,6 +635,9 @@ async def _process_births() -> None:
             "parent_a":   result.parent_a_name,
             "parent_b":   result.parent_b_name,
             "child_genes": dict(result.genes),
+            "child_genotype": genotype_record(result.corpus),
+            **({"child_shadow_genotype": genotype_record(result.shadow_corpus)}
+               if result.shadow_corpus is not None else {}),
             "pa_genes":   pa_genes,
             "pb_genes":   pb_genes,
         })
@@ -618,6 +697,11 @@ async def _breed_dispatch_loop() -> None:
                             generation       = max(a.generation, b.generation) + 1,
                             recombination    = world.recombination,
                             ploidy           = world.ploidy,
+                            mutation_rate    = getattr(args_ns, "mutation_rate", 0.15),
+                            shadow_a_corpus  = a.shadow_corpus,
+                            shadow_b_corpus  = b.shadow_corpus,
+                            shadow_a_genes   = a.shadow_genes,
+                            shadow_b_genes   = b.shadow_genes,
                         )
                         # Cache parent genes for birth logging
                         _pending_parent_genes[child_id] = (
@@ -662,10 +746,12 @@ async def _ws_broadcast_loop(ws_fps: int) -> None:
 # LLM auto-detection
 # ---------------------------------------------------------------------------
 
-def _probe_openai_compat(base_url: str) -> str | None:
+def _probe_openai_compat(base_url: str, api_key: str | None = None) -> str | None:
     import json, urllib.request
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     try:
-        with urllib.request.urlopen(f"{base_url}/models", timeout=2) as r:
+        with urllib.request.urlopen(urllib.request.Request(f"{base_url}/models", headers=headers),
+                                    timeout=2) as r:
             data = json.loads(r.read())
             models = [m["id"] for m in data.get("data", []) if m.get("id")]
             return models[0] if models else "local"
@@ -673,13 +759,56 @@ def _probe_openai_compat(base_url: str) -> str | None:
         return None
 
 
-def _auto_llm(base_url: str | None = None, model: str | None = None) -> LLM:
+def _server_key(args) -> str | None:
+    """The key for ``--base-url``'s server, from the variable ``--api-key-env`` names.
+
+    None when no variable is named. The OpenAI backend then falls back to
+    OPENAI_API_KEY, which is OpenAI's own key and must not go to another server.
+    """
+    name = getattr(args, "api_key_env", None)
+    return os.environ.get(name) if name else None
+
+
+def _check_model_server(args) -> None:
+    """Refuse a model named without a server to send it to.
+
+    Without --base-url, _auto_llm sends a named model to LM Studio if it is
+    running, and otherwise to OpenAI's API with OPENAI_API_KEY. Neither is what
+    a local model name such as gemma4:e2b means. Claude models and Ollama Cloud
+    models (a -cloud suffix) have their own routes and are let through.
+    """
+    model = getattr(args, "model", None)
+    if not model or getattr(args, "base_url", None) or getattr(args, "no_llm", False):
+        return
+    name = model.lower()
+    if "claude" in name or "anthropic" in name or name.endswith("-cloud"):
+        return
+    raise SystemExit(
+        f"--model {model} needs --base-url, the server to send it to, for example "
+        "http://localhost:11434/v1 for Ollama. Without one it would go to LM Studio "
+        "if that is running, or else to OpenAI's API with OPENAI_API_KEY.")
+
+
+def _check_api_key(args) -> None:
+    """Refuse a named key that is unset, or that has no server to go to."""
+    name = getattr(args, "api_key_env", None)
+    if not name:
+        return
+    if not getattr(args, "base_url", None):
+        raise SystemExit("--api-key-env needs --base-url: the key is for that server")
+    if not os.environ.get(name):
+        raise SystemExit(f"--api-key-env {name}, but {name} is not set. "
+                         "run.py reads it from the repository root's .env, or export it.")
+
+
+def _auto_llm(base_url: str | None = None, model: str | None = None, api_key: str | None = None) -> LLM:
     from bear.config import LLMBackend
 
     if base_url:
-        detected = model or _probe_openai_compat(base_url) or "local"
+        detected = model or _probe_openai_compat(base_url, api_key) or "local"
         logger.info("Using explicit base URL %s, model=%s", base_url, detected)
-        return LLM(backend=LLMBackend.OPENAI, model=detected, base_url=base_url)
+        keys = {"api_key": api_key} if api_key else {}
+        return LLM(backend=LLMBackend.OPENAI, model=detected, base_url=base_url, **keys)
 
     # Route Anthropic model names to the Anthropic backend directly
     if model and ("claude" in model.lower() or "anthropic" in model.lower()):
@@ -720,28 +849,42 @@ def _auto_llm(base_url: str | None = None, model: str | None = None) -> LLM:
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
-    global world, llm, embedder, bear_config, brain_engine, rng
+    global world, llm, embedder, bear_config, brain_engine, rng, shadow_rng, founder_rng
 
     args = args_ns or argparse.Namespace(
         creatures=4, seed=42, embedding_model="BAAI/bge-base-en-v1.5",
         tick_rate=10, ws_fps=10, model=None, base_url=None,
     )
     rng = random.Random(args.seed)
+    shadow_rng = random.Random(f"shadow-{args.seed}") if getattr(args, "shadow", "off") == "on" else None
+    founder_rng = random.Random(f"founders-{args.seed}")
 
+    configure_retrieval(getattr(args, "retrieval", "current"))
     bear_config = Config(
         embedding_backend=EmbeddingBackend.NUMPY,
         embedding_model=args.embedding_model,
         mandatory_tags=[],
+        **retrieval_settings(),
     )
 
     base_url = getattr(args, "base_url", None) or None
     model    = getattr(args, "model", None) or None
-    llm      = _auto_llm(base_url=base_url, model=model)
+    llm      = None if getattr(args, "no_llm", False) else _auto_llm(
+        base_url=base_url, model=model, api_key=_server_key(args))
     embedder = Embedder(bear_config.embedding_model)
-    logger.info("LLM: %s/%s  Embedder: %s",
-                llm.backend_type.value, llm.model or "auto", bear_config.embedding_model)
+    logger.info("LLM: %s  Embedder: %s",
+                f"{llm.backend_type.value}/{llm.model or 'auto'}" if llm else "none",
+                bear_config.embedding_model)
     embedder.embed_single("warmup")
     logger.info("Embedding model loaded")
+    configure_marker_placement(embedder)   # conserve mode places markers with it
+    if MARKER_MODE == "interpret":
+        configure_marker_interpreter(build_marker_interpreter(embedder, llm))
+        logger.info("Markers: interpret mode")
+    founders = configure_founders_from_env()
+    if founders:
+        logger.info("Founders: alleles from %s", founders)
+    _configure_controls(args)
 
     recomb = getattr(args, "recombination", "locus")
     ploidy = getattr(args, "ploidy", "haploid")
@@ -756,11 +899,17 @@ async def lifespan(application: FastAPI):
         epoch          = EPOCHS[0],
         recombination  = recomb,
         ploidy         = ploidy,
+        breeding_queue = breed_q,
     )
     logger.info("Breeding: recombination=%s, ploidy=%s", recomb, ploidy)
-    world.predator.spawn_at = world.t + PREDATOR_SPAWN_INTERVAL
+    overrides = _parse_sim_params(getattr(args, "sim_param", None))
+    world.sim_params.update(overrides)
+    if overrides:
+        logger.info("Sim params set for this run: %s", overrides)
+    world.predator.spawn_at = world.t + predator_return_interval(world)
     _spawn_items(world, rng)
 
+    world.sim_params["max_population"] = getattr(args, "max_population", MAX_POPULATION)
     brain_engine = BrainEngine(
         world       = world,
         agents      = {},
@@ -769,6 +918,7 @@ async def lifespan(application: FastAPI):
         bear_config = bear_config,
         tick_interval = 0.5,
     )
+    brain_engine.speech = getattr(args, "speech", "on") == "on" and llm is not None
     brain_engine._action_log = _action_log  # enable action tag logging
 
     # Lock epoch if requested
@@ -777,6 +927,7 @@ async def lifespan(application: FastAPI):
         if locked:
             world.epoch = locked
             world.epoch_locked = True
+            world.predator.spawn_at = world.t + predator_return_interval(world)
             logger.info("Epoch locked to: %s", locked.name)
         else:
             logger.warning("Unknown epoch: %s", args.lock_epoch)
@@ -795,7 +946,8 @@ async def lifespan(application: FastAPI):
         asyncio.create_task(_breed_dispatch_loop()),
         *[asyncio.create_task(
             breeding_worker(llm, embedder, breed_q, birth_q,
-                            random.Random(rng.randint(0, 2**31)), bear_config)
+                            random.Random(rng.randint(0, 2**31)), bear_config,
+                            random.Random(shadow_rng.randint(0, 2**31)) if shadow_rng else None)
         ) for _ in range(3)],
         asyncio.create_task(_ws_broadcast_loop(args.ws_fps)),
     ]
@@ -952,9 +1104,11 @@ async def ws_endpoint(ws: WebSocket):
                                 while not q.empty():
                                     try: q.get_nowait()
                                     except Exception: break
+                                    if q is breed_q:
+                                        q.task_done()   # dropped, so no longer pending
                         if world.predator:
                             world.predator.active = False
-                            world.predator.spawn_at = world.t + PREDATOR_SPAWN_INTERVAL
+                            world.predator.spawn_at = world.t + predator_return_interval(world)
                         if brain_engine:
                             brain_engine.agents.clear()
                         _spawn_items(world, rng)
@@ -995,22 +1149,33 @@ async def _run_headless(args: argparse.Namespace) -> None:
     from examples.evolutionary_ecosystem.eval.harness import gene_diversity_mean
 
     rng_h = random.Random(args.seed)
+    configure_retrieval(getattr(args, "retrieval", "current"))
     bear_cfg = Config(
         embedding_backend=EmbeddingBackend.NUMPY,
         embedding_model=getattr(args, "embedding_model", "BAAI/bge-base-en-v1.5"),
         mandatory_tags=[],
+        **retrieval_settings(),
     )
     embedder_h = Embedder(bear_cfg.embedding_model)
     embedder_h.embed_single("warmup")
 
-    llm_h = _auto_llm(base_url=getattr(args, "base_url", None),
-                      model=getattr(args, "model", None))
+    llm_h = None if args.no_llm else _auto_llm(base_url=getattr(args, "base_url", None),
+                                               model=getattr(args, "model", None),
+                                               api_key=_server_key(args))
 
     # _make_retriever reads module-level `embedder`, `bear_config`, and `world` globals
     global embedder, bear_config, world, llm, brain_engine
     embedder = embedder_h
     bear_config = bear_cfg
     llm = llm_h
+    configure_marker_placement(embedder)   # conserve mode places markers with it
+    if MARKER_MODE == "interpret":
+        configure_marker_interpreter(build_marker_interpreter(embedder, llm))
+        logger.info("Markers: interpret mode")
+    founders = configure_founders_from_env()
+    if founders:
+        logger.info("Founders: alleles from %s", founders)
+    _configure_controls(args)
 
     bq = asyncio.Queue()
     biq = asyncio.Queue()
@@ -1032,10 +1197,11 @@ async def _run_headless(args: argparse.Namespace) -> None:
         ploidy        = getattr(args, "ploidy", "haploid"),
     )
     world = w
+    w.sim_params.update(_parse_sim_params(getattr(args, "sim_param", None)))
     # Prevent epoch transitions if locked
     if getattr(args, "lock_epoch", None):
         w.epoch_timer = 10**9  # effectively never transitions
-    w.predator.spawn_at = w.t + PREDATOR_SPAWN_INTERVAL
+    w.predator.spawn_at = w.t + predator_return_interval(w)
     # Enable autonomous breeding when brain is off (locus recombination)
     # or when BEAR is disabled — proximity-based trigger handles breeding
     _no_brain = getattr(args, "recombination", "locus") != "blend"
@@ -1043,6 +1209,7 @@ async def _run_headless(args: argparse.Namespace) -> None:
 
     _spawn_items(w, rng_h)
 
+    w.sim_params["max_population"] = getattr(args, "max_population", MAX_POPULATION)
     brain_h = BrainEngine(
         world         = w,
         agents        = {},
@@ -1052,6 +1219,7 @@ async def _run_headless(args: argparse.Namespace) -> None:
         tick_interval = 0.5,
     )
     brain_engine = brain_h
+    brain_h.speech = args.speech == "on" and llm_h is not None
 
     breed_tasks = [
         asyncio.create_task(
@@ -1095,8 +1263,12 @@ async def _run_headless(args: argparse.Namespace) -> None:
                         creature_id=child.id, retriever=r,
                         llm=llm_h, rng=random.Random(rng_h.randint(0, 2**31)),
                     )
-                if len(w.creatures) < MAX_POPULATION:
+                if len(w.creatures) >= population_cap(w):
+                    w.discarded_births += 1
+                    brain_h.agents.pop(child.id, None)
+                if len(w.creatures) < population_cap(w):
                     w.creatures[child.id] = child
+                    credit_offspring(w, child.parents)
                     w.total_births += 1
                     _birth_log.append({
                         "tick": t,
@@ -1106,6 +1278,7 @@ async def _run_headless(args: argparse.Namespace) -> None:
                         "parent_a": child.parents[0] if child.parents else None,
                         "parent_b": child.parents[1] if child.parents else None,
                         "child_genes": dict(child.genes),
+                        "child_genotype": genotype_record(child.corpus),
                         "parent_a_genes": dict(w.creatures.get(
                             child.parents[0], child).genes)
                             if child.parents and child.parents[0] in w.creatures else {},
@@ -1191,12 +1364,14 @@ async def _headless_populate(world, brain, n, rng, bear_cfg, embedder, bear_disa
     async def _gen_and_make(i):
         _rng = _random.Random(rng.randint(0, 2**31))
         genes = await generate_npc_genes(llm, _rng)
+        genes_b = (await generate_npc_genes(llm, _rng)
+                   if world.ploidy != "haploid" else None)
         name = await generate_creature_name(llm, genes, _rng)
         existing_names = {c.name for c in world.creatures.values()}
         name = _unique_name(name, existing_names, _rng)
         return await _make_creature(
             world.next_id(), genes, name,
-            embedder, bear_cfg, _rng,
+            embedder, bear_cfg, _rng, genes_b=genes_b,
         )
 
     creatures = await asyncio.gather(*[_gen_and_make(i) for i in range(n)])
@@ -1217,6 +1392,97 @@ async def _headless_populate(world, brain, n, rng, bear_cfg, embedder, bear_disa
 
 
 
+def _check_llm_free(args) -> None:
+    """Refuse a --no-llm run that would need a language model."""
+    if not getattr(args, "no_llm", False):
+        return
+    problems = []
+    if getattr(args, "mutation_rate", 0.15) > 0:
+        problems.append("mutation rewrites genes with the model (use --mutation-rate 0)")
+    if getattr(args, "recombination", "locus") == "blend":
+        problems.append("blend recombination rewrites genes with the model")
+    if MARKER_MODE == "interpret" and (os.environ.get("BEAR_MARKER_INTERPRETER") or "").strip().lower() == "llm":
+        problems.append("BEAR_MARKER_INTERPRETER=llm needs the model")
+    if problems:
+        raise SystemExit("--no-llm, but " + "; ".join(problems))
+
+
+def _check_shadow(args) -> None:
+    """The shadow genome is carried by the live runner only."""
+    if getattr(args, "shadow", "off") == "on" and getattr(args, "headless", False):
+        raise SystemExit("--shadow on needs the live runner (run.py --ticks N), not --headless")
+
+
+# The controls that isolate the genes' markers, with their defaults.
+_CONTROL_DEFAULTS = {
+    "physiology": "genetic",
+    "spontaneous_fraction": 0.3,
+    "template_defaults": "on",
+    "founder_draw": "locus",
+    "names_in_match": "off",
+}
+
+
+def _check_controls(args) -> None:
+    """Refuse control settings the run cannot honour."""
+    if getattr(args, "headless", False):
+        changed = [f"--{name.replace('_', '-')} {getattr(args, name)}"
+                   for name, default in _CONTROL_DEFAULTS.items()
+                   if getattr(args, name, default) != default]
+        if changed:
+            raise SystemExit(", ".join(changed) + " needs the live runner (run.py --ticks N), "
+                             "not --headless")
+    fraction = getattr(args, "spontaneous_fraction", 0.3)
+    if not 0.0 <= fraction <= 1.0:
+        raise SystemExit(f"--spontaneous-fraction must be between 0 and 1, got {fraction}")
+    top_p, top_k = getattr(args, "top_p", None), getattr(args, "top_k", None)
+    if top_p is not None and not 0.0 < top_p <= 1.0:
+        raise SystemExit(f"--top-p must be above 0 and at most 1, got {top_p}")
+    if top_k is not None and top_k < 1:
+        raise SystemExit(f"--top-k must be at least 1, got {top_k}")
+    if (getattr(args, "template_defaults", "on") == "off"
+            and not (os.environ.get("BEAR_FOUNDER_ALLELES") or "").strip()):
+        raise SystemExit("--template-defaults off needs a founder file (BEAR_FOUNDER_ALLELES). "
+                         "The gene bank's foraging and climate alleles carry no markers, so "
+                         "founders built from it could neither eat nor shelter.")
+
+
+def _parse_sim_params(pairs) -> dict[str, float]:
+    """--sim-param KEY=VALUE pairs, checked against the simulation's parameters."""
+    known = set(World().sim_params)
+    values: dict[str, float] = {}
+    for pair in pairs or []:
+        key, sep, raw = pair.partition("=")
+        key = key.strip()
+        if not sep or key not in known:
+            raise SystemExit(f"--sim-param {pair!r}: expected KEY=VALUE with KEY one of "
+                             f"{', '.join(sorted(known))}")
+        if key == "max_population":
+            raise SystemExit("--sim-param max_population: use --max-population")
+        try:
+            values[key] = float(raw)
+        except ValueError:
+            raise SystemExit(f"--sim-param {pair!r}: the value must be a number")
+    return values
+
+
+def _configure_controls(args) -> None:
+    """Install the control settings. Call after the founder file is configured,
+    because fixed physiology is measured on the founders."""
+    configure_spontaneous_fraction(getattr(args, "spontaneous_fraction", 0.3))
+    configure_founder_draw(getattr(args, "founder_draw", "locus"))
+    configure_rewrite_sampling(getattr(args, "top_p", None), getattr(args, "top_k", None))
+    configure_template_defaults(getattr(args, "template_defaults", "on") == "on")
+    configure_names_in_match(getattr(args, "names_in_match", "off") == "on")
+    configure_assay_health(getattr(args, "assay_health", "reset"))
+    if getattr(args, "physiology", "genetic") == "fixed":
+        physiology = founder_physiology(embedder, bear_config, list(PHYSIOLOGY_PROBES.values()))
+        configure_physiology(physiology)
+        logger.info("Physiology: fixed at the founder mean %s", physiology.to_dict())
+    else:
+        configure_physiology(None)
+
+
 def main():
     global args_ns
     parser = argparse.ArgumentParser(description="Evolutionary Ecosystem — BEAR Demo")
@@ -1227,8 +1493,13 @@ def main():
     parser.add_argument("--ws-fps",          type=int,   default=10)
     parser.add_argument("--host",            default="127.0.0.1")
     parser.add_argument("--port",            type=int,   default=8003)
-    parser.add_argument("--model",    default=None)
+    parser.add_argument("--model",    default=None,
+                        help="The model to call. Needs --base-url, except for Claude and Ollama "
+                             "Cloud (-cloud) models. For OpenAI's own API, pass its URL.")
     parser.add_argument("--base-url", default=None, dest="base_url")
+    parser.add_argument("--api-key-env", default=None, dest="api_key_env",
+                        help="Name of the environment variable that holds --base-url's key. "
+                             "Without it the OpenAI backend sends OPENAI_API_KEY, which is OpenAI's own key.")
     parser.add_argument("--headless",       action="store_true",
                         help="Run headlessly for N ticks and write results JSON (no WebSocket server)")
     parser.add_argument("--ticks",           type=int,   default=None,
@@ -1243,11 +1514,94 @@ def main():
                         help="Breeding recombination method")
     parser.add_argument("--ploidy", choices=["haploid", "diploid_dominant", "diploid_codominant"],
                         default="haploid", help="Inheritance ploidy mode")
+    parser.add_argument("--max-population", type=int, default=MAX_POPULATION, dest="max_population",
+                        help="Population ceiling. Mating slows from 60%% of it and stops at it, "
+                             "so births are not discarded. Food and weather should hold the "
+                             "population below it.")
+    parser.add_argument("--speech", choices=["on", "off"], default="on",
+                        help="Social replies written by the language model. Its reply to a "
+                             "greeting or chat also carries markers the creature carries out "
+                             "(approach, food, tree, sprint, sneak, flee, hide, rally, "
+                             "challenge), so in those moments the model, not the genes, "
+                             "chooses the action. Off, every decision comes from the genes' "
+                             "markers. Experiment runs leave it off.")
+    parser.add_argument("--no-llm", action="store_true", dest="no_llm",
+                        help="Create no language model at all: speech off, curated founder "
+                             "names. Refused if mutation, blending or the LLM interpreter "
+                             "would need one.")
+    parser.add_argument("--shadow", choices=["on", "off"], default="off",
+                        help="Give every creature a neutral shadow genome, inherited by the "
+                             "same rules as its real one and never expressed. Its allele "
+                             "frequencies move by drift and mutation alone: the H3 control. "
+                             "Shadow mutations call the model as real ones do.")
+    parser.add_argument("--physiology", choices=["genetic", "fixed"], default="genetic",
+                        help="Genetic, gene wording also sets metabolism, food gain, "
+                             "starvation and weather damage, predator targeting and speed, "
+                             "by its similarity to fixed phrases. Fixed, every creature gets "
+                             "the founder archetypes' mean, so only markers and regulation "
+                             "link genes to behavior.")
+    parser.add_argument("--spontaneous-fraction", type=float, default=0.3,
+                        dest="spontaneous_fraction",
+                        help="Share of mutation events that write a new allele from nothing, "
+                             "keeping none of the old allele's markers or condition. "
+                             "Default 0.3. At 0 every mutation is a rewrite.")
+    parser.add_argument("--template-defaults", choices=["on", "off"], default="on",
+                        dest="template_defaults",
+                        help="On, a gene with no behavioral marker acts on its situation "
+                             "template's markers. Off, it cannot act, so a lost marker is a "
+                             "lost function. Off needs a founder file (BEAR_FOUNDER_ALLELES).")
+    parser.add_argument("--founder-draw", choices=["locus", "archetype"], default="locus",
+                        dest="founder_draw",
+                        help="Locus, each founder takes each locus from an archetype drawn "
+                             "for that locus, so loci start unlinked. Archetype, a founder "
+                             "copies one archetype whole.")
+    parser.add_argument("--names-in-match", choices=["off", "on"], default="off",
+                        dest="names_in_match",
+                        help="Off, no creature's name is in the text its genes are retrieved "
+                             "by. On, genes are tagged with names and a bred creature has a "
+                             "persona entry that is its name, as up to bear 0.5.0 and in the "
+                             "ALife runs. The names then changed 1.4%% of predator decisions.")
+    parser.add_argument("--retrieval", choices=["current", "0.3"], default="current",
+                        help="Current, bear's own retrieval. 0.3, bear 0.3's retrieval, which "
+                             "the ALife runs used (every Config.restore_* switch bear 0.4.0 "
+                             "to 0.4.2 added). Here they differ only where a search has no "
+                             "gate, as the breed probe of physiology has. With the ALife "
+                             "founder file, fixed physiology's breed strength is 0.556 "
+                             "with 0.3 and 0.497 with current.")
+    parser.add_argument("--assay-health", choices=["reset", "keep"], default="reset",
+                        dest="assay_health",
+                        help="Reset, the common-garden assay tests every creature at full "
+                             "health. Keep, at the health it has when its record is written, "
+                             "as in the ALife runs. Below half health a situation has two "
+                             "more tags.")
+    parser.add_argument("--top-p", type=float, default=None, dest="top_p",
+                        help="Nucleus sampling for the gene engine's model calls (founders, "
+                             "names, blends, mutations). Unset, the server's default "
+                             "applies and no log records it. The metadata records what "
+                             "was sent.")
+    parser.add_argument("--top-k", type=int, default=None, dest="top_k",
+                        help="Top-k sampling for the same calls. Unset, the server's "
+                             "default applies. Not every hosted API takes it.")
+    parser.add_argument("--sim-param", action="append", default=None, dest="sim_param",
+                        metavar="KEY=VALUE",
+                        help="Set one simulation parameter for this run, such as "
+                             "metabolism=0.03 or predator_damage=25. Repeatable. The "
+                             "metadata records every parameter the run used.")
+    parser.add_argument("--mutation-rate", type=float, default=0.15, dest="mutation_rate",
+                        help="Per-locus probability that an allele is mutated at each "
+                             "breeding event. Default 0.15. Set to 0 to disable mutation "
+                             "and let selection act on the founder gene pool alone.")
     parser.add_argument("--chunk-size", type=int, default=None, dest="chunk_size",
                         help="Rotate the output file every N ticks. Each chunk is written "
                              "as <output>_NN.<ext> (zero-padded). Keeps individual files "
                              "under GitHub's 50MB limit on long action-logged runs.")
     args_ns = parser.parse_args()
+    _check_llm_free(args_ns)
+    _check_shadow(args_ns)
+    _check_controls(args_ns)
+    _parse_sim_params(getattr(args_ns, "sim_param", None))
+    _check_api_key(args_ns)
+    _check_model_server(args_ns)
 
     if args_ns.headless:
         asyncio.run(_run_headless(args_ns))

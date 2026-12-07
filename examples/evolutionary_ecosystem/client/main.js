@@ -194,20 +194,22 @@ function buildTreeMesh() {
 }
 
 function buildRockMesh() {
+  // A boulder about creature height, big enough to hide behind (the server's
+  // COVER_RADIUS is 1.0).
   const g = new THREE.Group();
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 0.95 });
-  // Main rock
-  const geo = new THREE.SphereGeometry(0.2, 7, 5);
+  // Main boulder
+  const geo = new THREE.SphereGeometry(0.6, 9, 7);
   geo.applyMatrix4(new THREE.Matrix4().makeScale(1.1, 0.7, 0.95));
   const main = new THREE.Mesh(geo, rockMat);
-  main.position.y = 0.14;
+  main.position.y = 0.36;
   main.rotation.y = 0.4;
   g.add(main);
   // Smaller rock beside it
-  const geo2 = new THREE.SphereGeometry(0.1, 6, 4);
+  const geo2 = new THREE.SphereGeometry(0.28, 7, 5);
   geo2.applyMatrix4(new THREE.Matrix4().makeScale(1.0, 0.65, 0.9));
   const small = new THREE.Mesh(geo2, new THREE.MeshStandardMaterial({ color: 0x777777, roughness: 0.95 }));
-  small.position.set(0.15, 0.07, 0.08);
+  small.position.set(0.55, 0.16, 0.25);
   g.add(small);
   return g;
 }
@@ -484,6 +486,10 @@ function handleState(state) {
       } else if (c.animation === "sneak") {
         mesh.scale.y = 0.7;
         bc.rotation.z = 0;
+      } else if (c.animation === "freeze") {
+        mesh.scale.y = 0.6;
+        bc.rotation.z = 0;
+        mesh.position.y = 0;
       } else {
         mesh.scale.y = 1;
         bc.rotation.z = 0;

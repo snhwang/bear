@@ -14,7 +14,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-# Load .env from bear-dev root (OPENAI_API_KEY, ANTHROPIC_API_KEY, OLLAMA_HOST, etc.)
+# Load .env from the repository root (OPENAI_API_KEY, ANTHROPIC_API_KEY, OLLAMA_HOST, etc.)
 _ROOT = _HERE.parent.parent
 try:
     from dotenv import load_dotenv

@@ -12,6 +12,37 @@ the initial submission of the *Retrieval-Governed Context* paper.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-06
+
+The library is unchanged from 0.6.0. This release brings the
+`evolutionary_ecosystem` example up to date. It is the simulator of the paper
+*Genes written in natural language: A readable genetic architecture for
+artificial life*.
+
+### Changed
+
+- **`examples/evolutionary_ecosystem`.** Its `SPEC.md` describes the simulator
+  and every option. The main additions since 0.6.0 are these.
+  - Regular checks (danger, weather, hunger and breeding) on `bear.checks`.
+    A gene says which check it answers with a condition marker such as
+    `[!on(danger)]`, and the condition is inherited with the allele.
+  - Shelter from weather, hiding behind boulders, sneaking and sprinting.
+  - Controls and assays. These are fixed-context expression, a common-garden
+    assay, fixed physiology, the spontaneous share of mutations, template
+    defaults, founder draws, a neutral shadow genome, and controlled crosses
+    (`analysis/crosses.py`).
+  - Reviewed founder alleles (`BEAR_FOUNDER_ALLELES`, written by
+    `analysis/interpret_founders.py`) and calibration of the marker table
+    (`analysis/calibrate_marker_code.py`).
+  - Tests under `examples/evolutionary_ecosystem/tests`.
+- **Options that reproduce runs made with earlier code.** `--names-in-match on`
+  puts creatures' names back in the text genes are retrieved by, as up to
+  0.5.0. `--retrieval 0.3` turns on every `Config.restore_*` switch that 0.4.0
+  to 0.4.2 added. `--assay-health keep` assays a creature at the health it has
+  when its record is written. With all three, the example ranks genes for
+  expression and gives the controlled crosses exactly as the code of the
+  paper's runs did. Each is recorded in run metadata.
+
 ## [0.6.0] - 2026-11-27
 
 ### Added

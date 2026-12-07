@@ -21,12 +21,14 @@ class Epoch:
     weather_severity: float   # affects weather damage
     aggression_bonus: float   # added to combat probability checks
     description: str = ""
+    predator_return: float = 1.0   # factor on the interval before the predator returns
 
 
 EPOCHS = [
     Epoch("abundance", 1.5, 0.2, 0.0,  "Plentiful food, mild weather"),
     Epoch("ice_age",   0.7, 1.0, 0.1,  "Harsh cold, reduced food"),
-    Epoch("predator_bloom", 1.0, 0.4, 0.2, "Increased aggression across population"),
+    Epoch("predator_bloom", 1.0, 0.4, 0.2, "More frequent predator incursions",
+          predator_return=0.4),
     Epoch("expansion", 1.3, 0.3, 0.0,  "Good conditions for exploration and breeding"),
     Epoch("famine",    0.5, 0.8, 0.1,  "Food shortage"),
 ]
