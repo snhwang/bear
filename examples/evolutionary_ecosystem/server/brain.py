@@ -1363,7 +1363,7 @@ def retrieval_inputs(agent: "CreatureAgent", world: World, trigger: str) -> tupl
     """
     if EXPRESSION_MODE == "fixed":
         # Every template of the check is eligible, whatever its gate, and none is
-        # favoured by the situation.
+        # favored by the situation.
         check = trigger_check(trigger)
         corpus = agent.retriever.corpus if agent.retriever is not None else []
         gates = sorted({t for inst in corpus if check in CREATURE_CHECKS.answers_of(inst)

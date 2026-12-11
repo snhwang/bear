@@ -851,7 +851,7 @@ def build_diploid_corpus(
     dominances_a: dict[str, float] | None = None,
     dominances_b: dict[str, float] | None = None,
 ) -> Corpus:
-    """A corpus with two alleles at every locus, labelled ``a`` and ``b`` as
+    """A corpus with two alleles at every locus, labeled ``a`` and ``b`` as
     breeding labels a child's, so meiosis treats it like any diploid."""
     corpus = Corpus()
     for label, genes, doms in (("a", genes_a, dominances_a), ("b", genes_b, dominances_b)):

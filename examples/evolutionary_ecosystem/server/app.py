@@ -1424,7 +1424,7 @@ _CONTROL_DEFAULTS = {
 
 
 def _check_controls(args) -> None:
-    """Refuse control settings the run cannot honour."""
+    """Refuse control settings the run cannot honor."""
     if getattr(args, "headless", False):
         changed = [f"--{name.replace('_', '-')} {getattr(args, name)}"
                    for name, default in _CONTROL_DEFAULTS.items()

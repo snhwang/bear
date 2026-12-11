@@ -136,7 +136,7 @@ PREDATOR_PANIC_RANGE     = 2.5
 # Cover, shelter and the cost of moving fast.
 # The tunable ones also have a sim_params entry, in lower case.
 COVER_RADIUS     = 1.0   # this close to a boulder, a creature can hide behind it
-HIDE_OFFSET      = 0.7   # the hiding spot lies this far beyond the boulder's centre
+HIDE_OFFSET      = 0.7   # the hiding spot lies this far beyond the boulder's center
 HIDE_ANGLE_DEG   = 60.0  # the boulder must lie this close to the predator's line of sight
 SPOT_RANGE       = 1.5   # inside this range the predator sees a hider anyway
 HUNGER_THRESHOLD = 50.0  # the hunger check fires below this energy
@@ -688,7 +688,7 @@ def nearest_cover(c: Creature, world: World) -> WorldItem | None:
 
 
 def hide_spot(c: Creature, world: World, rock: WorldItem) -> tuple[float, float]:
-    """Where to stand behind ``rock``: beyond its centre, on the side away from the
+    """Where to stand behind ``rock``: beyond its center, on the side away from the
     predator, or on the creature's own side when no predator is hunting."""
     p = world.predator
     if p is not None and p.active:
