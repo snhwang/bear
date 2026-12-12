@@ -12,7 +12,7 @@ the initial submission of the *Retrieval-Governed Context* paper.
 
 ## [Unreleased]
 
-## [0.6.1] - 2026-12-06
+## [0.6.1] - 2026-12-12
 
 The library is unchanged from 0.6.0. This release brings the
 `evolutionary_ecosystem` example up to date. It is the simulator of the paper
