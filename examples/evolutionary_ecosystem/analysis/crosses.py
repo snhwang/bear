@@ -263,6 +263,8 @@ async def main_async(args) -> dict:
         ge.configure_names_in_match(args.names_in_match == "on")
     if getattr(args, "retrieval", None) is not None:
         ge.configure_retrieval(args.retrieval)
+    if getattr(args, "predator_situation", None) is not None:
+        ge.configure_predator_situation(args.predator_situation)
     rng = random.Random(args.seed)
     background = await ge.generate_npc_genes(None, random.Random(args.background_seed))
     flees, rallies = test_alleles()
@@ -294,6 +296,7 @@ async def main_async(args) -> dict:
             "template_defaults": "on" if brain.TEMPLATE_DEFAULTS else "off",
             "names_in_match": "on" if ge.NAMES_IN_MATCH else "off",
             "retrieval": ge.RETRIEVAL,
+            "predator_situation": ge.PREDATOR_SITUATION,
         },
         "crosses": crosses,
         "pairs": pairs,
@@ -338,6 +341,8 @@ def main() -> None:
                     dest="names_in_match", help="As the simulator's --names-in-match.")
     ap.add_argument("--retrieval", choices=["current", "0.3"], default="current",
                     help="As the simulator's --retrieval.")
+    ap.add_argument("--predator-situation", choices=["current", "0.6.1"], default="current",
+                    dest="predator_situation", help="As the simulator's --predator-situation.")
     ap.add_argument("--out", default="crosses.json")
     args = ap.parse_args()
     result = asyncio.run(main_async(args))

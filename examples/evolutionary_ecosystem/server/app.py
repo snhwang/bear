@@ -426,6 +426,7 @@ def _run_metadata(w) -> dict:
         "founder_draw": _gene_mod.FOUNDER_DRAW,
         "names_in_match": "on" if _gene_mod.NAMES_IN_MATCH else "off",
         "retrieval": _gene_mod.RETRIEVAL,
+        "predator_situation": _gene_mod.PREDATOR_SITUATION,
         "assay_health": _brain_mod.ASSAY_HEALTH,
         # Only what the calls sent. Absent, the server's own defaults applied.
         "rewrite_sampling": dict(_gene_mod.REWRITE_SAMPLING),
@@ -1474,6 +1475,8 @@ def _configure_controls(args) -> None:
     configure_rewrite_sampling(getattr(args, "top_p", None), getattr(args, "top_k", None))
     configure_template_defaults(getattr(args, "template_defaults", "on") == "on")
     configure_names_in_match(getattr(args, "names_in_match", "off") == "on")
+    # Before fixed physiology, which builds the founders' corpora.
+    _gene_mod.configure_predator_situation(getattr(args, "predator_situation", "current"))
     configure_assay_health(getattr(args, "assay_health", "reset"))
     if getattr(args, "physiology", "genetic") == "fixed":
         physiology = founder_physiology(embedder, bear_config, list(PHYSIOLOGY_PROBES.values()))
@@ -1568,6 +1571,12 @@ def main():
                              "gate, as the breed probe of physiology has. With the ALife "
                              "founder file, fixed physiology's breed strength is 0.556 "
                              "with 0.3 and 0.497 with current.")
+    parser.add_argument("--predator-situation", choices=["current", "0.6.1"], default="current",
+                        dest="predator_situation",
+                        help="Current, the predator's two situations say how far away it is "
+                             "and are gated predator_near and predator_far. 0.6.1, the texts "
+                             "and the flee and rally gate tags of bear 0.6.1 and earlier, "
+                             "which the ALife runs used.")
     parser.add_argument("--assay-health", choices=["reset", "keep"], default="reset",
                         dest="assay_health",
                         help="Reset, the common-garden assay tests every creature at full "

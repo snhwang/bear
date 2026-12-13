@@ -339,6 +339,20 @@ and its situation template only if it does not. Mood, effect and thought markers
 do not count as behavior. So a rally gene rallies and a flee gene flees, wherever
 the predator is. The templates' markers are a default for marker-free genes.
 
+**The predator's two situations.** The danger check asks about the predator in
+one of two situations. Near means an active predator closer than
+`PREDATOR_DRIVE_OFF_RANGE` (3 units). Far is any greater distance at which the
+check fires (`danger_range`, 8 units by default). Near asks "A predator is
+attacking, right beside me." and far asks "A predator is approaching, still
+some distance away." Both go on with "Do I flee, hide, freeze, or rally others
+to defend?" and the epoch and weather. The context carries `predator_near` or
+`predator_far`. Those are the gates of the first two `predator_defense` copies
+(far, then near), so each situation reaches one of them. The third copy has no
+gate. This is so since 0.6.2. Up to 0.6.1 the far text said the predator was
+"attacking near" and the near text "attacking at close range", and the gate
+tags were `flee` (far) and `rally` (near), which name actions, not situations.
+`--predator-situation 0.6.1` restores them (below).
+
 **Shelter from weather.** When the weather is not mild, the context carries
 `weather`, `harsh` and the weather's name, and a `weather` trigger fires (below
 `predator`, above `breed`) until the creature is sheltered. Weather damage is
@@ -510,6 +524,13 @@ makes decisions.
   `physiology_values` differ. Live and headless runners, and
   `analysis/crosses.py`, which also takes `--template-defaults` and
   `--names-in-match`.
+- **`--predator-situation current|0.6.1`**: current (the default since 0.6.2)
+  describes the predator's two situations by how far away it is and gates them
+  with `predator_near` and `predator_far` (see "The predator's two situations").
+  0.6.1 restores the texts and the `flee` and `rally` gate tags of 0.6.1 and
+  earlier, which the ALife runs used. Only predator decisions differ, since the
+  two gated copies are out of every other search. Live and headless runners, and
+  `analysis/crosses.py`.
 - **`--shadow on`**: every creature carries a neutral shadow genome, inherited
   by the same rules as its real genome (`gene_engine.inherit_genome`) from its
   own random stream, and never expressed. Its allele frequencies move by drift

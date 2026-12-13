@@ -691,17 +691,19 @@ _CORPUS_TEMPLATES: dict[
          "Use [!approach(item=food)] [!sprint] to find food urgently. "
          "[!thought(starving)]"),
     ],
+    # Gated on the predator's situation (brain.build_context), far then near.
+    # Up to 0.6.1 the gates were "flee" and "rally" (see situation_tags).
     "predator_defense": [
-        (["predator", "danger", "flee"],
+        (["predator", "danger", "predator_far"],
          "Predator detected — defense strategy: {gene_text} "
          "React with [!flee] to escape. "
          "[!mood(cautious)] [!thought(run)]",
-         ["flee"]),
-        (["predator", "danger", "rally"],
+         ["predator_far"]),
+        (["predator", "danger", "predator_near"],
          "Predator attack — strength in numbers: {gene_text} "
          "Use [!approach(nearest)] to group up, then [!rally] to fight back together. "
          "[!mood(excited)] [!thought(stand together)]",
-         ["rally"]),
+         ["predator_near"]),
         (["defense", "survival", "danger"],
          "Need to protect self — defense instinct: {gene_text} "
          "Use [!flee] to escape danger or [!rally] to defend with nearby allies."),
@@ -817,9 +819,9 @@ def build_corpus(
         templates = _CORPUS_TEMPLATES.get(cat, [])
         score = (dominances or {}).get(cat, 1.0)
         for idx, entry in enumerate(templates):
-            scope_tags = entry[0]
+            scope_tags = situation_tags(entry[0])
             content_template = entry[1]
-            req_tags = entry[2] if len(entry) > 2 else []
+            req_tags = situation_tags(entry[2]) if len(entry) > 2 else []
             prompt = content_template.format(gene_text=text)
             corpus.add(Instruction(
                 id       = f"{name}-{cat}-{idx}",
@@ -1565,6 +1567,35 @@ def configure_retrieval(retrieval: str) -> None:
 def retrieval_settings() -> dict[str, bool]:
     """The Config switches the configured retrieval needs (none for current)."""
     return dict(RETRIEVAL_0_3) if RETRIEVAL == "0.3" else {}
+
+
+# How the predator's two situations are described and gated. "current", the
+# default since 0.6.2, says how far away the predator is (brain.PREDATOR_QUERIES)
+# and gates the two predator_defense copies with predator_far and predator_near.
+# "0.6.1" brings back the texts and the gate tags of 0.6.1 and earlier, which the
+# ALife paper's runs used. Those tags were flee (far) and rally (near), which name
+# actions, not situations. Only predator decisions differ, since the two gated
+# copies are out of every other search.
+PREDATOR_SITUATIONS = ("current", "0.6.1")
+PREDATOR_TAGS_0_6_1 = {"predator_far": "flee", "predator_near": "rally"}
+PREDATOR_SITUATION = "current"
+
+
+def configure_predator_situation(mode: str) -> None:
+    """Set how the predator's situations are described. Call once at startup,
+    before any corpus is built."""
+    global PREDATOR_SITUATION
+    if mode not in PREDATOR_SITUATIONS:
+        raise ValueError(f"the predator situation must be one of {PREDATOR_SITUATIONS}, "
+                         f"got {mode!r}")
+    PREDATOR_SITUATION = mode
+
+
+def situation_tags(tags: list[str]) -> list[str]:
+    """``tags`` as the configured predator situation names them."""
+    if PREDATOR_SITUATION == "0.6.1":
+        return [PREDATOR_TAGS_0_6_1.get(t, t) for t in tags]
+    return list(tags)
 
 
 async def generate_npc_genes(llm: LLM, rng: random.Random) -> dict[str, str]:
@@ -2415,9 +2446,9 @@ def _build_diploid_corpus(
             continue
         templates = _CORPUS_TEMPLATES.get(cat, [])
         for idx, entry in enumerate(templates):
-            scope_tags = entry[0]
+            scope_tags = situation_tags(entry[0])
             content_template = entry[1]
-            req_tags = entry[2] if len(entry) > 2 else []
+            req_tags = situation_tags(entry[2]) if len(entry) > 2 else []
             # Allele A
             if allele_a:
                 prompt_a = content_template.format(gene_text=allele_a)

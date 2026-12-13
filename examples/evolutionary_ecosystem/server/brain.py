@@ -32,7 +32,8 @@ from bear.llm import LLM
 from bear.retriever import Embedder
 
 from . import sim as _sim_module
-from .gene_engine import CHECKS, allele_id
+from .gene_engine import CHECKS, allele_id, situation_tags
+from . import gene_engine as _gene_module
 from .sim import (
     Creature, World,
     SPEED_MAP, VALID_ANIMATIONS, VALID_MOODS, VALID_EFFECTS,
@@ -611,10 +612,8 @@ class CreatureAgent(EntityAgent):
             tags += ["predator", "danger"]
             if world.predator and world.predator.active:
                 pd = distance(c.x, c.y, world.predator.x, world.predator.y)
-                if pd < PREDATOR_DRIVE_OFF_RANGE:
-                    tags.append("rally")
-                else:
-                    tags.append("flee")
+                near = pd < PREDATOR_DRIVE_OFF_RANGE
+                tags += situation_tags(["predator_near" if near else "predator_far"])
 
         # Epoch and weather as context tags
         tags.append(f"epoch:{world.epoch.name}")
@@ -690,11 +689,11 @@ class CreatureAgent(EntityAgent):
                         if any(distance(c.x, c.y, f.x, f.y) < 3.5 for f in world.food) else "")
             return f"{state}{food_str} How do I get something to eat?{env_ctx}"
         if trigger == "predator":
-            band = "at close range" if (
+            near = bool(
                 world.predator and world.predator.active
                 and distance(c.x, c.y, world.predator.x, world.predator.y) < PREDATOR_DRIVE_OFF_RANGE
-            ) else "near"
-            return (f"A predator is attacking {band}! "
+            )
+            return (f"{PREDATOR_QUERIES[_gene_module.PREDATOR_SITUATION][near]} "
                     f"Do I flee, hide, freeze, or rally others to defend?{env_ctx}")
         kinds = sorted({item.type for item in world.items.values()
                         if item.active and distance(c.x, c.y, item.x, item.y) < 3.5})
@@ -1523,6 +1522,17 @@ def answer_record(answer: CheckAnswer, query: str | None = None) -> dict:
             "markers": behavioral_markers(inst), "refused": len(answer.refused),
             "query": allele_id(query) if query else None}
 
+
+# The predator's two situations as the danger check asks about them, by
+# gene_engine.PREDATOR_SITUATION and whether the predator is near (closer than
+# PREDATOR_DRIVE_OFF_RANGE). Each is followed by the same question. Since 0.6.2
+# they say how far away the predator is. In 0.6.1 the far one said "near".
+PREDATOR_QUERIES = {
+    "current": {True: "A predator is attacking, right beside me.",
+                False: "A predator is approaching, still some distance away."},
+    "0.6.1": {True: "A predator is attacking at close range!",
+              False: "A predator is attacking near!"},
+}
 
 ASSAY_SITUATIONS = ("predator_near", "predator_far", "cold", "storm", "hungry", "breed_ready", "idle")
 
