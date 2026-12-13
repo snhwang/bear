@@ -351,7 +351,8 @@ to defend?" and the epoch and weather. The context carries `predator_near` or
 gate. This is so since 0.6.2. Up to 0.6.1 the far text said the predator was
 "attacking near" and the near text "attacking at close range", and the gate
 tags were `flee` (far) and `rally` (near), which name actions, not situations.
-`--predator-situation 0.6.1` restores them (below).
+The founder sentence of predator defense and stealth also said "near" (see
+"Condition markers"). `--predator-situation 0.6.1` restores all three (below).
 
 **Shelter from weather.** When the weather is not mild, the context carries
 `weather`, `harsh` and the weather's name, and a `weather` trigger fires (below
@@ -389,7 +390,10 @@ condition is part of the allele's text, so it is inherited, conserved,
 reinterpreted or lost as the marker mode allows. It is not an action. Founders
 get their locus's condition as a sentence (`gene_engine.FOUNDER_CONDITIONS`):
 danger for predator defense and stealth, weather for climate survival, hunger for
-foraging and breeding for mating. The other loci start unregulated. The thresholds and urgencies are
+foraging and breeding for mating. For predator defense and stealth the sentence
+is "It acts on this when a predator appears" since 0.6.2. Before, it was "when a
+predator is near", which `--predator-situation 0.6.1` keeps. A founder file's
+allele that already carries a condition gets no sentence. The other loci start unregulated. The thresholds and urgencies are
 `sim_params` entries. Rabies stays outside the checks. Trait strengths
 (`bear_strength`) and behavior profiles still see the whole genome. A bred
 child's persona answers no check.
@@ -527,9 +531,13 @@ makes decisions.
 - **`--predator-situation current|0.6.1`**: current (the default since 0.6.2)
   describes the predator's two situations by how far away it is and gates them
   with `predator_near` and `predator_far` (see "The predator's two situations").
-  0.6.1 restores the texts and the `flee` and `rally` gate tags of 0.6.1 and
-  earlier, which the ALife runs used. Only predator decisions differ, since the
-  two gated copies are out of every other search. Live and headless runners, and
+  0.6.1 restores the texts, the `flee` and `rally` gate tags and the founder
+  sentence "when a predator is near" of 0.6.1 and earlier, which the ALife runs
+  used. The situations and gates change only predator decisions, since the two
+  gated copies are out of every other search. The founder sentence is part of
+  the predator-defense and stealth alleles' text, so it also reaches whatever
+  reads that text, such as physiology from gene wording, fixed physiology (the
+  founders' mean) and allele ids. Live and headless runners, and
   `analysis/crosses.py`.
 - **`--shadow on`**: every creature carries a neutral shadow genome, inherited
   by the same rules as its real genome (`gene_engine.inherit_genome`) from its

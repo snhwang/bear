@@ -119,6 +119,18 @@ def test_each_situation_reaches_its_own_gated_copy(situation, mode, gap, gated):
     assert found == {gated, 2}
 
 
+@pytest.mark.parametrize("mode, word", [("current", "appears"), ("0.6.1", "is near")])
+def test_the_predator_loci_founder_sentence(situation, mode, word):
+    situation(mode)
+    for category in ("predator_defense", "stealth"):
+        text = ge.with_founder_condition(category, "Watches the tree line.")
+        assert text == f"Watches the tree line. It acts on this when a predator {word} [!on(danger)]."
+    # The other loci and an allele with its own condition are the same in both modes.
+    assert ge.with_founder_condition("foraging", "Digs.") == "Digs. It acts on this when hungry [!on(hunger)]."
+    own = "Freezes when sensing danger [!freeze] [!on(danger)]."
+    assert ge.with_founder_condition("predator_defense", own) == own
+
+
 def test_an_unknown_predator_situation_is_refused():
     with pytest.raises(ValueError):
         ge.configure_predator_situation("0.6.0")

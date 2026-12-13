@@ -765,11 +765,17 @@ CHECKS = ("danger", "weather", "hunger", "breeding")   # tie order; "general" wh
 # The regulation founders start with, by locus: the check and the sentence that
 # says it. Unlisted loci start unregulated.
 FOUNDER_CONDITIONS: dict[str, tuple[str, str]] = {
-    "predator_defense": ("danger", "It acts on this when a predator is near"),
-    "stealth":          ("danger", "It acts on this when a predator is near"),
+    "predator_defense": ("danger", "It acts on this when a predator appears"),
+    "stealth":          ("danger", "It acts on this when a predator appears"),
     "climate_survival": ("weather", "It acts on this when the weather turns harsh"),
     "foraging":         ("hunger", "It acts on this when hungry"),
     "mating":           ("breeding", "It acts on this when a partner is ready to mate"),
+}
+# Up to 0.6.1 the two predator loci said "near", which since 0.6.2 is one of the
+# predator's two situations. --predator-situation 0.6.1 keeps these.
+FOUNDER_CONDITIONS_0_6_1: dict[str, tuple[str, str]] = {
+    "predator_defense": ("danger", "It acts on this when a predator is near"),
+    "stealth":          ("danger", "It acts on this when a predator is near"),
 }
 
 # The territorial gene's rage template answers only rabies, which is a disease
@@ -790,6 +796,8 @@ def with_founder_condition(category: str, text: str) -> str:
     carry, so a lineage that loses its condition stays without it.
     """
     entry = FOUNDER_CONDITIONS.get(category)
+    if PREDATOR_SITUATION == "0.6.1":
+        entry = FOUNDER_CONDITIONS_0_6_1.get(category, entry)
     if not text or entry is None or gene_conditions(text):
         return text
     check, clause = entry
@@ -1574,8 +1582,8 @@ def retrieval_settings() -> dict[str, bool]:
 # and gates the two predator_defense copies with predator_far and predator_near.
 # "0.6.1" brings back the texts and the gate tags of 0.6.1 and earlier, which the
 # ALife paper's runs used. Those tags were flee (far) and rally (near), which name
-# actions, not situations. Only predator decisions differ, since the two gated
-# copies are out of every other search.
+# actions, not situations. It also keeps the 0.6.1 founder sentence of the two
+# predator loci, "when a predator is near" (FOUNDER_CONDITIONS_0_6_1).
 PREDATOR_SITUATIONS = ("current", "0.6.1")
 PREDATOR_TAGS_0_6_1 = {"predator_far": "flee", "predator_near": "rally"}
 PREDATOR_SITUATION = "current"

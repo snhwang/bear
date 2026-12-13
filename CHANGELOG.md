@@ -15,7 +15,8 @@ the initial submission of the *Retrieval-Governed Context* paper.
 ## [0.6.2] - 2026-12-13
 
 The library is unchanged from 0.6.1. In the `evolutionary_ecosystem` example the
-predator's two situations now say how far away it is.
+predator's two situations now say how far away it is, and the founder sentence
+of the two predator loci says "appears".
 
 ### Changed
 
@@ -25,17 +26,21 @@ predator's two situations now say how far away it is.
   the same question and the epoch and weather. Before, far said the predator was
   "attacking near" and near "attacking at close range". The context tags and the
   gates of the first two `predator_defense` copies are `predator_far` and
-  `predator_near`, in place of `flee` and `rally`, which name actions. Only
-  predator decisions can differ. See "The predator's two situations" in the
+  `predator_near`, in place of `flee` and `rally`, which name actions. These
+  change only predator decisions. See "The predator's two situations" in the
   example's `SPEC.md`.
+- **The founder sentence of predator defense and stealth** now reads "It acts on
+  this when a predator appears", in place of "when a predator is near". It is
+  part of a founder allele's text, so it also reaches physiology read from gene
+  wording.
 
 ### Added
 
 - **`--predator-situation current|0.6.1`** in the live and headless runners and
-  in `analysis/crosses.py`. 0.6.1 restores the texts and tags of 0.6.1 and
-  earlier. With it and the three options of 0.6.1 the example still ranks genes
-  and gives the controlled crosses as the code of the paper's runs did. The
-  choice is recorded in run metadata.
+  in `analysis/crosses.py`. 0.6.1 restores the texts, tags and founder sentence
+  of 0.6.1 and earlier. With it and the three options of 0.6.1 the example
+  still ranks genes and gives the controlled crosses as the code of the paper's
+  runs did. The choice is recorded in run metadata.
 
 ## [0.6.1] - 2026-12-12
 
