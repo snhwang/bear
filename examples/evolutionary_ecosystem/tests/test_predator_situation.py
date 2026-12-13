@@ -66,7 +66,8 @@ def test_near_ends_at_the_drive_off_range(situation):
 def test_the_two_gated_copies_carry_the_situation_tags(situation, mode, far, near):
     situation(mode)
     haploid = ge.build_corpus("A", {"predator_defense": FLEE})
-    diploid = ge._build_diploid_corpus("A", {"predator_defense": FLEE}, {"predator_defense": "Stands firm [!rally]."},
+    rally = {"predator_defense": "Stands firm [!rally]."}
+    diploid = ge._build_diploid_corpus("A", rally, {"predator_defense": FLEE}, rally,
                                        ge._make_locus_registry("diploid_codominant"))
     for corpus in (haploid, diploid):
         copies = {}

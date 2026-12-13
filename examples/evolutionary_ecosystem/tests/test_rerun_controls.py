@@ -225,7 +225,7 @@ def test_a_query_repeats_within_a_band_and_changes_across_bands():
     close = agent.build_query(w, "predator")
     w.predator.x = 9.0
     near = agent.build_query(w, "predator")
-    assert "close range" in close and "close range" not in near
+    assert "right beside me" in close and "still some distance away" in near
     w.predator.x = 9.5
     assert agent.build_query(w, "predator") == near
 
